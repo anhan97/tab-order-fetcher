@@ -59,6 +59,8 @@ const creative = (id: string, angle: string): CreativeDto => ({
   adsCount: 0
 });
 
+const usageMock = vi.hoisted(() => ({ current: { pages: [], pixels: [] } as { pages: unknown[]; pixels: unknown[] } }));
+
 const OPTIONS: LauncherOptions = {
   adAccount: { id: ACCOUNT, name: 'Demo account', currency: 'USD', accountStatus: 1, isDemo: true },
   pages: [{ externalId: '1000000001', name: 'My Page', pictureUrl: null, instagramUserId: null, linked: true }],
@@ -106,6 +108,7 @@ vi.mock('../api/ads-launcher-api', () => ({
   launcherApi: {
     accounts: vi.fn(async () => ({ items: [OPTIONS.adAccount] })),
     options: vi.fn(async () => OPTIONS),
+    usage: vi.fn(async () => usageMock.current),
     landing: vi.fn(async () => ({ items: LANDING })),
     posts: vi.fn(async () => ({ items: [], total: 0, hasMore: false, range: { from: null, to: '' }, missingPostIds: 0 })),
     refreshPosts: vi.fn(),
@@ -155,6 +158,7 @@ function renderAt(url: string, ui = <AdsLauncherPage />) {
 
 beforeEach(() => {
   launched.length = 0;
+  usageMock.current = { pages: [], pixels: [] };
   toastSpy.mockClear();
   localStorage.clear();
   Element.prototype.scrollIntoView = vi.fn();
@@ -168,7 +172,7 @@ afterEach(() => vi.useRealTimers());
 
 describe('AdsLauncherPage', () => {
   it('opens a deep link on Structure, clears the URL, and launches a valid request', async () => {
-    renderAt(`/ads-launcher?creatives=${C1},${C2}&account=${ACCOUNT}&preset=preset-1`);
+    renderAt(`/ads-launcher?creatives=${C1},${C2}&account=${ACCOUNT}&preset=preset-1&page=1000000001&pixel=2000000002`);
 
     // Straight to Structure, with the parameters removed from the URL.
     expect(await screen.findByText('Where the ads go')).toBeInTheDocument();
@@ -209,16 +213,24 @@ describe('AdsLauncherPage', () => {
     expect(await within(bar).findByRole('button', { name: /launch more/i })).toBeInTheDocument();
     expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: '2 ads launched' }));
 
-    // Setup is remembered for the user.
+    // Setup is remembered for the user — but never the page or pixel.
     await waitFor(() => {
       const mem = JSON.parse(localStorage.getItem('ads-launcher:setup:u1') ?? '{}');
-      expect(mem).toMatchObject({ adAccountId: ACCOUNT, pixelId: '2000000002', pageId: '1000000001', storeId: 'st1', presetId: 'preset-1' });
+      expect(mem).toMatchObject({ adAccountId: ACCOUNT, storeId: 'st1', presetId: 'preset-1' });
       expect(mem).not.toHaveProperty('pool');
+      expect(mem).not.toHaveProperty('pageId');
+      expect(mem).not.toHaveProperty('pixelId');
     });
 
-    // "Launch more" keeps the setup, empties the pool, goes to Creatives.
+    // "Launch more" goes back to Setup: the next launch picks its page and pixel.
     fireEvent.click(within(bar).getByRole('button', { name: /launch more/i }));
-    expect(await screen.findByText(/Pool · 0 selected/)).toBeInTheDocument();
+    expect(await screen.findByText('Pixel & page')).toBeInTheDocument();
+  });
+
+  it('a deep link without a page opens on Setup, even with creatives', async () => {
+    renderAt(`/ads-launcher?creatives=${C1}&account=${ACCOUNT}&preset=preset-1`);
+    expect(await screen.findByText('Pixel & page')).toBeInTheDocument();
+    expect(screen.queryByText('Where the ads go')).toBeNull();
   });
 
   it('starts on Setup without a deep link and builds the pool on the Creatives step', async () => {
@@ -239,6 +251,22 @@ describe('AdsLauncherPage', () => {
 });
 
 describe('QuickLaunchDialog', () => {
+  it('an unusual page blocks the launch until confirmed', async () => {
+    usageMock.current = {
+      pages: [{ id: '1000000001', productAds: 0, storeAds: 0, otherStoreAds: 5, lastUsedAt: '2026-10-01T00:00:00Z' }],
+      pixels: []
+    };
+    renderAt('/creatives', <QuickLaunchDialog open onOpenChange={vi.fn()} creatives={[creative(C1, 'Dead corner')]} productId="111" />);
+    const dialog = await screen.findByRole('dialog');
+    const text = await within(dialog).findByText(/has only run ads for another store \(5 ads\)/);
+    const warning = text.closest('[role="alert"]') as HTMLElement;
+    const launch = await within(dialog).findByRole('button', { name: /launch 1 ad$/i });
+    expect(launch).toBeDisabled();
+    expect(launched).toHaveLength(0);
+    fireEvent.click(within(warning).getByRole('checkbox'));
+    await waitFor(() => expect(launch).not.toBeDisabled());
+  });
+
   it('launches the selection with the remembered setup', async () => {
     const onOpenChange = vi.fn();
     renderAt('/creatives', <QuickLaunchDialog open onOpenChange={onOpenChange} creatives={[creative(C1, 'Dead corner')]} productId="111" />);
@@ -259,7 +287,8 @@ describe('QuickLaunchDialog', () => {
     const dialog = await screen.findByRole('dialog');
     await within(dialog).findByText('Ready to launch.');
     fireEvent.click(within(dialog).getByRole('button', { name: /customise in ads launcher/i }));
-    expect(currentUrl).toBe(`/ads-launcher?creatives=${C1}&preset=preset-0&account=${ACCOUNT}`);
+    // The page and pixel picked here carry over: nothing else remembers them.
+    expect(currentUrl).toBe(`/ads-launcher?creatives=${C1}&preset=preset-0&account=${ACCOUNT}&page=1000000001&pixel=2000000002`);
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });

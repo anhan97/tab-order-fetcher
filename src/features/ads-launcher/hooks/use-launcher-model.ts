@@ -4,7 +4,7 @@
  * launch requests. Both screens read the same model, so the diagram, the
  * review and the requests can never disagree.
  */
-import { useEffect, useMemo, useRef, type Dispatch } from 'react';
+import { useEffect, useMemo, type Dispatch } from 'react';
 import {
   STARTER_PRESETS,
   normalizePresetConfig,
@@ -13,9 +13,11 @@ import {
   type LauncherAdAccount,
   type LauncherOptions,
   type LauncherPage,
+  type LauncherUsage,
   type ProductOption
 } from '@contract/ads-launcher';
-import { useLanding, useLauncherAccounts, useLauncherOptions, usePresets, useProducts, useReloadOptions } from './queries';
+import { useLanding, useLauncherAccounts, useLauncherOptions, useLauncherUsage, usePresets, useProducts, useReloadOptions } from './queries';
+import { identityAckKey, identityWarnings, type IdentityWarning } from '../lib/identity-guard';
 import { errorMessage, localInputToIso } from '../lib/format';
 import { defaultLanding, displayLinkFor, findLanding, landingById, landingGroups, CUSTOM_LANDING, type LandingGroup } from '../lib/landing';
 import { initialPageId } from '../lib/pages';
@@ -23,6 +25,7 @@ import { poolProduct } from '../lib/pool';
 import {
   audienceRefIssues,
   buildStructureRequests,
+  createsNewAdsets,
   effectiveInstagramUserId,
   IG_PAGE_ONLY,
   planStructure,
@@ -50,6 +53,10 @@ export interface LauncherModel {
   page: LauncherPage | null;
   /** The Instagram account the ads will run as; null = the Facebook page. */
   instagramUserId: string | null;
+  /** Pages and pixels past launches used; null = not known. */
+  usage: LauncherUsage | null;
+  /** Unusual page / pixel picks, which must be confirmed before launching. */
+  identity: { warnings: IdentityWarning[]; confirmed: boolean; onConfirm: (checked: boolean) => void };
   optionsLoading: boolean;
   optionsError: string | null;
   /** Fresh pages / pixels / audiences / campaigns from Meta, skipping the server's 10-min cache. */
@@ -144,21 +151,13 @@ export function useLauncherModel(state: WizardState, dispatch: Dispatch<WizardAc
     if (pixelId !== setup.pixelId) dispatch({ type: 'setup', patch: { pixelId } });
   }, [options, setup.pixelId, dispatch]);
 
-  // Page, once per account load: one page → it; one linked page → it; else
-  // the remembered page if offered. Later the user's choice is left alone,
-  // unless the page disappears from the list.
-  const pagePickedFor = useRef<string | null>(null);
+  // Page: exactly one → selected; one not offered by this account → cleared.
+  // With several the user picks, every launch (lib/pages.ts).
   useEffect(() => {
     if (!options) return;
     const pages = options.pages ?? [];
     if (pages.length === 0) return; // keep a hand-typed id
-    let pageId = setup.pageId;
-    if (pagePickedFor.current !== options.adAccount.id) {
-      pagePickedFor.current = options.adAccount.id;
-      pageId = initialPageId(pages, setup.pageId);
-    } else if (pageId && !pages.some(p => p.externalId === pageId)) {
-      pageId = '';
-    }
+    const pageId = initialPageId(pages, setup.pageId);
     if (pageId !== setup.pageId) dispatch({ type: 'setup', patch: { pageId } });
   }, [options, setup.pageId, dispatch]);
 
@@ -253,6 +252,26 @@ export function useLauncherModel(state: WizardState, dispatch: Dispatch<WizardAc
     () => setupIssues(setup, { config: state.config, items: state.pool, target: state.target }),
     [setup, state.config, state.pool, state.target]
   );
+  // Page / pixel unlike what this product and store have used: confirm first.
+  const usageQ = useLauncherUsage(setup.adAccountId || null, productId);
+  const usage = usageQ.data ?? null;
+  const warnings = useMemo(
+    () =>
+      identityWarnings({
+        pageId: setup.pageId,
+        pixelId: setup.pixelId,
+        pixelMatters: createsNewAdsets(state.target),
+        options,
+        usage,
+        productTitle,
+        items: state.pool
+      }),
+    [setup.pageId, setup.pixelId, state.target, options, usage, productTitle, state.pool]
+  );
+  const ackKey = identityAckKey(warnings);
+  const identityConfirmed = warnings.length === 0 || state.identityAck === ackKey;
+  const setupAndIdentity = identityConfirmed ? setupProblems : [...setupProblems, 'Confirm the page and pixel warning below the fields'];
+
   const audienceProblems = useMemo(
     () => audienceRefIssues(state.config, options ? options.audiences ?? [] : null, state.target),
     [state.config, options, state.target]
@@ -265,7 +284,7 @@ export function useLauncherModel(state: WizardState, dispatch: Dispatch<WizardAc
         : [],
     [plan, state.target, state.config, options]
   );
-  const all = [...setupProblems, ...planProblems, ...targetProblems];
+  const all = [...setupAndIdentity, ...planProblems, ...targetProblems];
   const blocked = all.length > 0;
   const page = options?.pages?.find(p => p.externalId === setup.pageId) ?? null;
   const instagramUserId = effectiveInstagramUserId(setup, page);
@@ -314,7 +333,13 @@ export function useLauncherModel(state: WizardState, dispatch: Dispatch<WizardAc
     existingCampaign,
     currency: options?.adAccount.currency ?? account?.currency ?? null,
     plan,
-    issues: { setup: setupProblems, plan: planProblems, target: targetProblems, all },
+    usage,
+    identity: {
+      warnings,
+      confirmed: identityConfirmed,
+      onConfirm: (checked: boolean) => dispatch({ type: 'identityAck', key: checked ? ackKey : '' })
+    },
+    issues: { setup: setupAndIdentity, plan: planProblems, target: targetProblems, all },
     requests
   };
 }

@@ -263,6 +263,16 @@ describe('Ads Launcher routes', { timeout: 60_000 }, () => {
     const r = await call('/api/ads-launcher/launch', 'POST', ownerId, body);
     expect(r.status).toBe(201);
     expect(r.json.data.summary).toEqual({ adsCreated: 3, adsFailed: 0, adsetsCreated: 1, campaignCreated: true });
+
+    // Past launches feed the page / pixel suggestions and wrong-pick warnings.
+    const usage = await call(`/api/ads-launcher/usage?adAccountId=${DEMO}&productId=${PRODUCT_ID}`, 'GET', ownerId);
+    expect(usage.status).toBe(200);
+    expect(usage.json.data.pages).toEqual([expect.objectContaining({ id: PAGE, productAds: 3, storeAds: 3, otherStoreAds: 0 })]);
+    expect(usage.json.data.pixels).toEqual([expect.objectContaining({ id: PIXEL, productAds: 3, storeAds: 3 })]);
+    const elsewhere = await call(`/api/ads-launcher/usage?adAccountId=${DEMO}&productId=${PRODUCT_ID}`, 'GET', strangerId, undefined, OTHER_DOMAIN);
+    expect(elsewhere.json.data).toEqual({ pages: [], pixels: [] });
+    expect((await call(`/api/ads-launcher/usage?adAccountId=${DEMO}`, 'GET', viewerId)).status).toBe(403);
+    expect((await call('/api/ads-launcher/usage', 'GET', ownerId)).status).toBe(400);
     expect(r.json.data.adsets[0].ads.map((a: any) => a.name.slice(-3))).toEqual([' #1', ' #2', expect.any(String)]);
 
     const ads = await db!.metaAd.findMany({ where: { ownerId, creativeId: created[0] } });

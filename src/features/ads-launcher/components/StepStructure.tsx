@@ -11,6 +11,7 @@ import { IssuesList } from './IssuesList';
 import { PresetForm } from './PresetForm';
 import { PresetPicker } from './PresetPicker';
 import { StructureDiagram } from './StructureDiagram';
+import { SplitByAngleSwitch } from './StructureFields';
 import { TargetPicker } from './TargetPicker';
 
 export interface StepStructureProps {
@@ -108,6 +109,16 @@ export function StepStructure(props: StepStructureProps) {
       </Section>
 
       <Section title="Plan">
+        {config && (
+          <div className="rounded-xl border border-slate-200 bg-white p-3">
+            <SplitByAngleSwitch
+              structure={config.structure}
+              onChange={structure => props.onConfig({ ...config, structure })}
+              pool={props.pool}
+              disabled={disabled}
+            />
+          </div>
+        )}
         {config && plan ? (
           <StructureDiagram
             plan={plan}
@@ -130,7 +141,7 @@ export function StepStructure(props: StepStructureProps) {
           onOpenChange={o => !o && setEditing(null)}
           adset={editing}
           pool={props.pool}
-          adsPerAdset={config.structure.adsPerAdset}
+          adsPerAdset={config.structure.splitByAngle ? 'n' : config.structure.adsPerAdset}
           repeatToFill={config.structure.repeatToFill !== false}
           onSave={keys => editing && props.onOverride(editing.key, keys)}
         />

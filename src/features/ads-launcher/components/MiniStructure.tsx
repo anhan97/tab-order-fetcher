@@ -20,7 +20,9 @@ function Level({ count, className, label }: { count: Count; className: string; l
 }
 
 /** Tiny C:S:A picture for preset cards. */
-export function MiniStructure({ structure, className }: { structure: Pick<Structure, 'campaigns' | 'adsetsPerCampaign' | 'adsPerAdset'>; className?: string }) {
+export function MiniStructure({ structure: raw, className }: { structure: Pick<Structure, 'campaigns' | 'adsetsPerCampaign' | 'adsPerAdset' | 'splitByAngle'>; className?: string }) {
+  // Split by angle: as many ad sets and ads as the pool's angles and creatives.
+  const structure = raw.splitByAngle ? { ...raw, adsetsPerCampaign: 'n' as const, adsPerAdset: 'n' as const } : raw;
   return (
     <div className={cn('flex items-center gap-1.5', className)} aria-label={`${structure.campaigns} campaigns, ${structure.adsetsPerCampaign} ad sets each, ${structure.adsPerAdset} ads each`}>
       <Level count={structure.campaigns} className="h-3 w-3 bg-teal-600" label="campaigns" />

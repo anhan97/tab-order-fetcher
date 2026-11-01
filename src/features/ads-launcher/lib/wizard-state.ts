@@ -31,6 +31,8 @@ export interface WizardState {
   startTime: string;
   /** The user confirmed launching ACTIVE. */
   activeConfirmed: boolean;
+  /** The page / pixel warnings the user confirmed (identityAckKey). */
+  identityAck: string;
 }
 
 export type WizardAction =
@@ -52,6 +54,7 @@ export type WizardAction =
   | { type: 'copy/reset'; creativeId: string }
   | { type: 'startTime'; value: string }
   | { type: 'status'; status: NodeStatus; confirmed?: boolean }
+  | { type: 'identityAck'; key: string }
   | { type: 'launchMore' };
 
 export function initialWizardState(memory: SetupMemory = {}, extra: Partial<WizardState> = {}): WizardState {
@@ -60,9 +63,6 @@ export function initialWizardState(memory: SetupMemory = {}, extra: Partial<Wiza
     setup: {
       ...EMPTY_SETUP,
       adAccountId: memory.adAccountId ?? '',
-      pixelId: memory.pixelId ?? '',
-      pageId: memory.pageId ?? '',
-      instagramUserId: memory.instagramUserId ?? '',
       storeId: memory.storeId ?? '',
       displayLink: memory.displayLink ?? '',
       urlTags: memory.urlTags ?? DEFAULT_URL_TAGS
@@ -78,6 +78,7 @@ export function initialWizardState(memory: SetupMemory = {}, extra: Partial<Wiza
     copy: {},
     startTime: '',
     activeConfirmed: false,
+    identityAck: '',
     ...extra
   };
 }
@@ -97,7 +98,10 @@ const sameStructure = (a: LaunchPresetConfig | null, b: LaunchPresetConfig | nul
   JSON.stringify(a?.structure ?? null) === JSON.stringify(b?.structure ?? null);
 
 function withPool(state: WizardState, pool: PoolItem[]): WizardState {
-  return { ...state, pool, overrides: pruneOverrides(state.overrides, pool) };
+  // Split by angle: another item can add an angle and shift every ad set, so
+  // a hand edit no longer points at the ad set it was made for.
+  const overrides = state.config?.structure.splitByAngle ? {} : pruneOverrides(state.overrides, pool);
+  return { ...state, pool, overrides };
 }
 
 export function wizardReducer(state: WizardState, action: WizardAction): WizardState {
@@ -112,9 +116,14 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
     }
     case 'account':
       if (action.adAccountId === state.setup.adAccountId) return state;
-      // Pixel / page are re-validated against the new account's options; an
-      // existing campaign belongs to the old account, so it goes.
-      return { ...state, setup: { ...state.setup, adAccountId: action.adAccountId }, target: { mode: 'new' } };
+      // Page and pixel are picked for this account, and an existing campaign
+      // belongs to the old one, so they all go.
+      return {
+        ...state,
+        setup: { ...state.setup, adAccountId: action.adAccountId, pixelId: '', pageId: '', instagramUserId: '' },
+        target: { mode: 'new' },
+        identityAck: ''
+      };
     case 'landing':
       return {
         ...state,
@@ -183,11 +192,16 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
         dirty: state.dirty || state.config.status !== action.status,
         activeConfirmed: action.status === 'ACTIVE' ? !!action.confirmed : false
       };
+    case 'identityAck':
+      return { ...state, identityAck: action.key };
     case 'launchMore':
-      // Keep the setup and the preset; start a new pool.
+      // Keep the setup and the preset; start a new pool. Page and pixel are
+      // picked again: the next launch may be another product's.
       return {
         ...state,
-        step: STEP.creatives,
+        step: STEP.setup,
+        setup: { ...state.setup, pixelId: '', pageId: '', instagramUserId: '' },
+        identityAck: '',
         pool: [],
         overrides: {},
         copy: {},
@@ -204,9 +218,6 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
 export function memoryOf(state: WizardState): SetupMemory {
   return {
     adAccountId: state.setup.adAccountId,
-    pixelId: state.setup.pixelId,
-    pageId: state.setup.pageId,
-    instagramUserId: state.setup.instagramUserId,
     storeId: state.setup.storeId,
     displayLink: state.setup.displayLink,
     urlTags: state.setup.urlTags,

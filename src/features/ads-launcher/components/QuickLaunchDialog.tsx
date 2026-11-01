@@ -29,7 +29,8 @@ import { IssuesList } from './IssuesList';
 import { LaunchResults } from './LaunchResults';
 import { PoolThumb } from './PoolThumb';
 import { StructureDiagram } from './StructureDiagram';
-import { AdAccountSelect, Field, InstagramField, LandingSelect, PageField, PixelField } from './setup-fields';
+import { AdAccountSelect, Field, IdentityGuard, InstagramField, LandingSelect, PageField, PixelField } from './setup-fields';
+import { SplitByAngleSwitch } from './StructureFields';
 
 export interface QuickLaunchDialogProps {
   open: boolean;
@@ -116,7 +117,11 @@ function QuickLaunchBody({
         creativeIds: pool.filter(i => i.kind === 'creative').map(i => i.creativeId!),
         postIds: pool.filter(i => i.kind === 'post').map(i => i.postId!),
         presetId: state.presetId,
-        accountId: setup.adAccountId || null
+        accountId: setup.adAccountId || null,
+        // Picked just now: carried over, since nothing else remembers them.
+        pageId: setup.pageId || null,
+        pixelId: setup.pixelId || null,
+        instagramUserId: setup.instagramUserId || null
       })
     );
     onClose();
@@ -193,8 +198,8 @@ function QuickLaunchBody({
             </button>
           )}
 
-          <PixelField options={model.options} value={setup.pixelId} onChange={pixelId => handlers.onSetup({ pixelId })} required={pixelRequired} loading={model.optionsLoading} disabled={locked} />
-          <PageField options={model.options} value={setup.pageId} onChange={pageId => handlers.onSetup({ pageId })} loading={model.optionsLoading} disabled={locked} modal />
+          <PixelField options={model.options} value={setup.pixelId} onChange={pixelId => handlers.onSetup({ pixelId })} required={pixelRequired} loading={model.optionsLoading} disabled={locked} usage={model.usage?.pixels} />
+          <PageField options={model.options} value={setup.pageId} onChange={pageId => handlers.onSetup({ pageId })} loading={model.optionsLoading} disabled={locked} modal usage={model.usage?.pages} />
           <InstagramField
             options={model.options}
             pageId={setup.pageId}
@@ -203,6 +208,7 @@ function QuickLaunchBody({
             loading={model.optionsLoading}
             disabled={locked}
           />
+          <IdentityGuard {...model.identity} disabled={locked} className="sm:col-span-2" />
 
           {!postsOnly && (
             <Field
@@ -229,6 +235,15 @@ function QuickLaunchBody({
           )}
         </div>
 
+        {config && (
+          <SplitByAngleSwitch
+            id="ql-split-angle"
+            structure={config.structure}
+            onChange={structure => dispatch({ type: 'config', config: { ...config, structure } })}
+            pool={pool}
+            disabled={locked}
+          />
+        )}
         {config && model.plan && (
           <StructureDiagram plan={model.plan} config={config} target={state.target} existingCampaign={null} currency={model.currency} compact />
         )}

@@ -37,6 +37,7 @@ interface StructureShape {
   adsetsPerCampaign: Count;
   adsPerAdset: Count;
   repeatToFill?: boolean;
+  splitByAngle?: boolean;
 }
 
 const range = (n: number) => Array.from({ length: Math.max(0, n) }, (_, i) => i);
@@ -81,15 +82,49 @@ export const resolveStructure = (s: StructureShape, itemIds: string[]) => {
   return { grid, leftOut: ids.slice(slots) };
 };
 
+// ─── Split by angle ─────────────────────────────────────────────────────────
+
+export interface AngleGroup {
+  /** The angle as first typed; '' = items without one. */
+  label: string;
+  ids: string[];
+}
+
+const angleKey = (angle: string | null | undefined) => (angle ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+/** Items per angle, in pool order. "Dead corner" and "dead  corner " are one angle. */
+export function groupByAngle(items: PoolItem[]): AngleGroup[] {
+  const groups = new Map<string, AngleGroup>();
+  for (const item of items) {
+    const key = angleKey(item.angle);
+    const group = groups.get(key) ?? { label: (item.angle ?? '').trim().replace(/\s+/g, ' '), ids: [] };
+    group.ids.push(item.key);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
+/**
+ * One ad set per angle, with all that angle's items, in each of C campaigns —
+ * or, with C = n, one campaign per angle.
+ */
+const splitGrid = (campaigns: Count, groups: AngleGroup[]): string[][][] => {
+  if (groups.length === 0) return [];
+  if (campaigns === 'n') return groups.map((g) => [[...g.ids]]);
+  return range(campaigns).map(() => groups.map((g) => [...g.ids]));
+};
+
 // ─── Labels ─────────────────────────────────────────────────────────────────
 
-type StructureLike = Partial<Pick<StructureShape, 'campaigns' | 'adsetsPerCampaign' | 'adsPerAdset'>>;
+type StructureLike = Partial<Pick<StructureShape, 'campaigns' | 'adsetsPerCampaign' | 'adsPerAdset' | 'splitByAngle'>>;
 
-/** `1:n:1` for cards and badges. */
-export const structureLabel = (s: StructureLike) => `${s.campaigns}:${s.adsetsPerCampaign}:${s.adsPerAdset}`;
+/** `1:n:1` for cards and badges; `1:angle:all` when split by angle. */
+export const structureLabel = (s: StructureLike) =>
+  s.splitByAngle ? `${s.campaigns}:angle:all` : `${s.campaigns}:${s.adsetsPerCampaign}:${s.adsPerAdset}`;
 
 /** `{structure}` token: `1-n-1`. */
-export const structureToken = (s: StructureLike) => `${s.campaigns}-${s.adsetsPerCampaign}-${s.adsPerAdset}`;
+export const structureToken = (s: StructureLike) =>
+  s.splitByAngle ? `${s.campaigns}-angle-all` : `${s.campaigns}-${s.adsetsPerCampaign}-${s.adsPerAdset}`;
 
 export const genderLabel = (g: Audience['gender']) => (g === 'men' ? 'Men' : g === 'women' ? 'Women' : 'All genders');
 
@@ -230,9 +265,14 @@ export function planStructure(input: PlanInput): StructurePlan {
     adsetsPerCampaign: safeCount(config.structure?.adsetsPerCampaign),
     adsPerAdset: safeCount(config.structure?.adsPerAdset),
     repeatToFill: config.structure?.repeatToFill !== false,
+    splitByAngle: config.structure?.splitByAngle === true,
   };
   const repeat = s.repeatToFill !== false;
-  const { grid, leftOut } = resolveStructure(s, keys);
+  const split = s.splitByAngle === true;
+  const angleGroups = split ? groupByAngle(keys.map((k) => byKey.get(k)!)) : [];
+  const { grid, leftOut } = split ? { grid: splitGrid(s.campaigns, angleGroups), leftOut: [] as string[] } : resolveStructure(s, keys);
+  /** The angle a split ad set is for. */
+  const angleOf = (c: number, si: number) => (s.campaigns === 'n' ? angleGroups[c] : angleGroups[si])?.label ?? '';
 
   // Hand-edited ad sets are filled like automatic ones (§5.3 note).
   const cells = grid.map((adsets, c) =>
@@ -240,7 +280,7 @@ export function planStructure(input: PlanInput): StructurePlan {
       const chosen = unique(input.overrides?.[adsetKey(c, si)] ?? []).filter((k) => byKey.has(k));
       if (chosen.length === 0) return { ids, overridden: false };
       const A = s.adsPerAdset;
-      return { ids: typeof A === 'number' && repeat ? fillTo(chosen, A) : chosen, overridden: true };
+      return { ids: typeof A === 'number' && repeat && !split ? fillTo(chosen, A) : chosen, overridden: true };
     }),
   );
 
@@ -259,12 +299,15 @@ export function planStructure(input: PlanInput): StructurePlan {
     fillTemplate(campaignTemplate, {
       ...baseTokens,
       n: String(c + 1),
-      angle: angleToken(itemsOf(unique(adsets.flatMap((a) => a.ids)))),
+      angle: split && s.campaigns === 'n' ? angleOf(c, 0) : angleToken(itemsOf(unique(adsets.flatMap((a) => a.ids)))),
     }),
   );
   const campaignNames = campaignTemplate.includes('{n}') ? rawCampaignNames : numberDuplicateNames(rawCampaignNames);
 
-  const adsetTemplate = config.adset?.nameTemplate ?? '';
+  // Split ad sets are told apart by their angle: name it even if the preset's
+  // template does not, or they would only differ by a number.
+  const rawAdsetTemplate = config.adset?.nameTemplate ?? '';
+  const adsetTemplate = split && !rawAdsetTemplate.includes('{angle}') ? `${rawAdsetTemplate} | {angle}` : rawAdsetTemplate;
   const campaigns: PlannedCampaign[] = cells.map((adsets, c) => {
     const campaignName = campaignNames[c];
     const audienceOf = (si: number) => (audiences.length ? audiences[si % audiences.length] : null);
@@ -277,7 +320,7 @@ export function planStructure(input: PlanInput): StructurePlan {
         country: audience?.countries.join(',') ?? '',
         age: audience ? `${audience.ageMin}-${audience.ageMax}` : '',
         gender: audience ? genderLabel(audience.gender) : '',
-        angle: angleToken(itemsOf(unique(a.ids))),
+        angle: split ? angleOf(c, si) : angleToken(itemsOf(unique(a.ids))),
       });
     });
     const adsetNames = adsetTemplate.includes('{n}') ? rawAdsetNames : numberDuplicateNames(rawAdsetNames);
@@ -300,7 +343,7 @@ export function planStructure(input: PlanInput): StructurePlan {
 
   const adsetCount = campaigns.reduce((n, c) => n + c.adsets.length, 0);
   const adCount = campaigns.reduce((n, c) => n + c.adCount, 0);
-  const fixed = [s.campaigns, s.adsetsPerCampaign, s.adsPerAdset].every((x) => x !== 'n');
+  const fixed = !split && [s.campaigns, s.adsetsPerCampaign, s.adsPerAdset].every((x) => x !== 'n');
   const slots = fixed ? (s.campaigns as number) * (s.adsetsPerCampaign as number) * (s.adsPerAdset as number) : null;
 
   const issues: string[] = [];
@@ -407,7 +450,7 @@ const GOAL_LABELS: Record<OptimizationGoal, string> = {
 };
 export const optimizationGoalLabel = (g: OptimizationGoal) => GOAL_LABELS[g] ?? g;
 
-const createsNewAdsets = (target?: LaunchTarget) => !(target?.mode === 'existing' && target.adsetId);
+export const createsNewAdsets = (target?: LaunchTarget) => !(target?.mode === 'existing' && target.adsetId);
 
 export function setupIssues(
   setup: LaunchSetup,

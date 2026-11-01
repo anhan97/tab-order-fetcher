@@ -39,7 +39,7 @@ import { STEP, WIZARD_STEPS, initialWizardState, memoryOf, wizardReducer } from 
 
 const STEP_HINTS = ['Pixel, page, landing page', 'Pick creatives or posts', 'Preset, campaigns, ad sets', 'Check and launch'];
 const STEPS = WIZARD_STEPS.map((label, i) => ({ label, hint: STEP_HINTS[i] }));
-const LAUNCHER_PARAMS = ['creatives', 'posts', 'preset', 'account'];
+const LAUNCHER_PARAMS = ['creatives', 'posts', 'preset', 'account', 'page', 'pixel', 'instagram'];
 
 function Notice({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -81,10 +81,15 @@ function AdsLauncherWizard({ userId }: { userId: string }) {
   const [state, dispatch] = useReducer(wizardReducer, undefined, () => {
     const memory = readSetupMemory(userId);
     const adAccountId = deep.accountId ?? memory.adAccountId ?? '';
-    return initialWizardState(
+    const base = initialWizardState(
       { ...memory, adAccountId, presetId: deep.presetId ?? memory.presetId },
-      { step: deepCount > 0 && adAccountId ? STEP.structure : STEP.setup }
+      // A link without a page opens on Setup: the page is picked for every launch.
+      { step: deepCount > 0 && adAccountId && deep.pageId ? STEP.structure : STEP.setup }
     );
+    return {
+      ...base,
+      setup: { ...base.setup, pageId: deep.pageId ?? '', pixelId: deep.pixelId ?? '', instagramUserId: deep.instagramUserId ?? '' }
+    };
   });
 
   useEffect(() => {
@@ -237,6 +242,8 @@ function AdsLauncherWizard({ userId }: { userId: string }) {
             productsLoading={model.productsLoading}
             onProduct={handlers.onProduct}
             options={model.options}
+            usage={model.usage}
+            identity={model.identity}
             optionsLoading={model.optionsLoading}
             optionsError={model.optionsError}
             onReloadOptions={model.reloadOptions}
@@ -328,6 +335,7 @@ function AdsLauncherWizard({ userId }: { userId: string }) {
                     target: state.target,
                     existingCampaign: model.existingCampaign,
                     currency: model.currency,
+                    warnings: model.identity.warnings,
                     onEdit: go
                   }
                 : null

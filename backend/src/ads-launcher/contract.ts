@@ -108,7 +108,13 @@ export const structureSchema = z
     campaigns: countSchema,
     adsetsPerCampaign: countSchema,
     adsPerAdset: countSchema,
-    repeatToFill: z.boolean().optional()
+    repeatToFill: z.boolean().optional(),
+    /**
+     * One ad set per creative angle, holding all that angle's creatives. Ad
+     * sets / campaign and ads / ad set no longer apply; campaigns still do
+     * ("n" = one campaign per angle).
+     */
+    splitByAngle: z.boolean().optional()
   })
   .refine(s => [s.campaigns, s.adsetsPerCampaign, s.adsPerAdset].filter(c => c === 'n').length <= 1, {
     message: '"n" can only be used at one level',
@@ -496,6 +502,23 @@ export interface LauncherInstagramAccount {
   pictureUrl: string | null;
   /** Pages this account is the linked Instagram of. */
   pageIds: string[];
+}
+
+/** How one page or pixel has been used by past launches (GET /usage). */
+export interface LauncherUsageRow {
+  id: string;
+  /** Ads for the product asked about, in this store. */
+  productAds: number;
+  /** Ads for this store, any product. */
+  storeAds: number;
+  /** Ads for the owner's other stores. */
+  otherStoreAds: number;
+  lastUsedAt: string;
+}
+
+export interface LauncherUsage {
+  pages: LauncherUsageRow[];
+  pixels: LauncherUsageRow[];
 }
 
 export interface LauncherAudience {

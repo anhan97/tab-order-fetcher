@@ -5,6 +5,7 @@
  *   GET  /api/ads-launcher/options?adAccountId=  pages, pixels, existing campaigns
  *   GET  /api/ads-launcher/landing?productId=    landing pages grouped by store domain
  *   GET  /api/ads-launcher/interests?adAccountId=&q=  detailed-targeting interest search
+ *   GET  /api/ads-launcher/usage                 pages + pixels past launches used
  *   GET  /api/ads-launcher/history               campaigns the launcher created
  *   POST /api/ads-launcher/launch                one campaign per request
  *   GET  /api/ads-launcher/posts                 posts the launcher's ads run
@@ -17,6 +18,7 @@
  */
 import express, { type Request, type Response } from 'express';
 import { can, listAccessibleStores } from '../lib/store-access';
+import { loadUsage } from '../ads-launcher/launch-usage';
 import { z } from 'zod';
 import {
   type LaunchHistoryPage,
@@ -194,6 +196,14 @@ const historyQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20)
 });
+
+/** Pages and pixels past launches used, for suggestions and wrong-pick warnings. */
+router.get('/usage', ...storeChain('ads.launch'), handle(async (req, res) => {
+  const adAccountId = digits(req.query.adAccountId);
+  if (!adAccountId) return fail(res, 400, 'invalid_request', 'adAccountId is required');
+  const productId = typeof req.query.productId === 'string' && /^\d{1,40}$/.test(req.query.productId) ? req.query.productId : null;
+  ok(res, await loadUsage(scopeOf(req), adAccountId, productId));
+}));
 
 /** Campaigns the launcher created in this store, newest first. */
 router.get('/history', ...storeChain('ads.launch'), handle(async (req, res) => {

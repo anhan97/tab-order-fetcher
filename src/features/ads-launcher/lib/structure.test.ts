@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  LIMITS,
   STARTER_PRESETS,
   launchRequestSchema,
+  normalizePresetConfig,
+  presetConfigSchema,
   type Count,
   type ExistingCampaign,
   type LaunchPresetConfig
@@ -15,12 +18,14 @@ import {
   dateToken,
   effectiveInstagramUserId,
   fillTemplate,
+  groupByAngle,
   IG_PAGE_ONLY,
   fillTo,
   numberDuplicateNames,
   planStructure,
   resolveStructure,
   setupIssues,
+  structureLabel,
   targetIssues,
   type LaunchRequestDraft,
   type LaunchSetup,
@@ -496,6 +501,85 @@ describe('issues', () => {
 });
 
 // ─── Requests (§7.3, §8.4) ──────────────────────────────────────────────────
+
+describe('split ad sets by angle', () => {
+  const split = (C: Count = 1, patch?: (c: LaunchPresetConfig) => void) =>
+    cfg(C, 1, 1, true, c => { c.structure.splitByAngle = true; patch?.(c); });
+  const items = [
+    creative('A', 1, 'Dead corner'),
+    creative('B', 2, 'Gift'),
+    creative('C', 3, ' dead  CORNER '),
+    creative('D', 4, 'Gift'),
+    creative('E', 5, 'Travel')
+  ];
+
+  it('groups by angle in pool order, ignoring case and spacing', () => {
+    expect(groupByAngle(items)).toEqual([
+      { label: 'Dead corner', ids: [uuid(1), uuid(3)] },
+      { label: 'Gift', ids: [uuid(2), uuid(4)] },
+      { label: 'Travel', ids: [uuid(5)] }
+    ]);
+  });
+
+  it('one ad set per angle with all its creatives; the counts no longer apply', () => {
+    const p = plan(split(), items);
+    expect(counts(p)).toEqual([1, 3, 5]);
+    expect(p.campaigns[0].adsets.map(a => a.itemKeys)).toEqual([[uuid(1), uuid(3)], [uuid(2), uuid(4)], [uuid(5)]]);
+    expect(p.leftOut).toEqual([]);
+    expect(p.counts.slots).toBeNull();
+    expect(p.issues).toEqual([]);
+  });
+
+  it('names each ad set after its angle, even when the template does not ask', () => {
+    const p = plan(split(1, c => { c.adset.nameTemplate = '{campaign} | {audience}'; }), items);
+    const names = p.campaigns[0].adsets.map(a => a.name);
+    expect(names[0]).toMatch(/\| Dead corner$/);
+    expect(names[1]).toMatch(/\| Gift$/);
+    expect(new Set(names).size).toBe(3);
+    // A template with {angle} keeps its own layout.
+    const own = plan(split(1, c => { c.adset.nameTemplate = '{angle} - test'; }), items);
+    expect(own.campaigns[0].adsets.map(a => a.name)).toEqual(['Dead corner - test', 'Gift - test', 'Travel - test']);
+  });
+
+  it('C campaigns each get every angle; n = one campaign per angle', () => {
+    expect(counts(plan(split(2), items))).toEqual([2, 6, 10]);
+    const perAngle = plan(split('n', c => { c.campaign.nameTemplate = '{angle}'; }), items);
+    expect(counts(perAngle)).toEqual([3, 3, 5]);
+    expect(perAngle.campaigns.map(c => c.name)).toEqual(['Dead corner', 'Gift', 'Travel']);
+    expect(perAngle.campaigns[0].adsets[0].itemKeys).toEqual([uuid(1), uuid(3)]);
+  });
+
+  it('items without an angle share one ad set, named without a dangling separator', () => {
+    const p = plan(split(1, c => { c.adset.nameTemplate = '{audience} | {angle}'; }), [creative('A', 1, ''), creative('B', 2, 'Gift'), creative('C', 3, '')]);
+    expect(p.campaigns[0].adsets.map(a => a.itemKeys)).toEqual([[uuid(1), uuid(3)], [uuid(2)]]);
+    expect(p.campaigns[0].adsets[0].name).not.toMatch(/\|\s*$/);
+  });
+
+  it('a hand-edited ad set is not padded to the ads-per-ad-set count', () => {
+    const p = planStructure({ config: split(1, c => { c.structure.adsPerAdset = 3; }), items, overrides: { '0:0': [uuid(1)] } });
+    expect(p.campaigns[0].adsets[0].itemKeys).toEqual([uuid(1)]);
+  });
+
+  it('still hits the limits, and off means nothing changes', () => {
+    const big = Array.from({ length: LIMITS.adsPerAdset + 1 }, (_, i) => creative('Z', i + 1, 'Same'));
+    expect(plan(split(), big).issues.join()).toMatch(/ads in one ad set/);
+    expect(counts(plan(cfg(1, 1, 'n'), items))).toEqual([1, 1, 5]);
+  });
+
+  it('labels and requests', () => {
+    expect(structureLabel({ campaigns: 1, adsetsPerCampaign: 1, adsPerAdset: 3, splitByAngle: true })).toBe('1:angle:all');
+    const config = split();
+    const requests = buildStructureRequests({ plan: plan(config, items), config, setup: SETUP });
+    expectAllValid(requests);
+    expect(requests).toHaveLength(1);
+    expect(requests[0].adsets.map(a => a.ads.length)).toEqual([2, 2, 1]);
+  });
+
+  it('survives the preset schema', () => {
+    expect(presetConfigSchema.parse(split()).structure.splitByAngle).toBe(true);
+    expect(normalizePresetConfig(split())!.structure.splitByAngle).toBe(true);
+  });
+});
 
 describe('Instagram account', () => {
   const linked = { instagramUserId: '17841400000000001' };

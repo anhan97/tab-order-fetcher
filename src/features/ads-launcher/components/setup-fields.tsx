@@ -3,15 +3,17 @@
  * ad account, pixel, page, landing page, product.
  */
 import type { ReactNode } from 'react';
-import { Loader2 } from 'lucide-react';
+import { AlertTriangle, Loader2, Sparkles } from 'lucide-react';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
-import type { LauncherAdAccount, LauncherInstagramAccount, LauncherOptions, ProductOption } from '@contract/ads-launcher';
+import type { LauncherAdAccount, LauncherInstagramAccount, LauncherOptions, LauncherUsageRow, ProductOption } from '@contract/ads-launcher';
 import { CUSTOM_LANDING, type LandingGroup } from '../lib/landing';
 import { actId } from '../lib/format';
 import { IG_PAGE_ONLY } from '../lib/structure';
+import { suggestedRow, usageLabel, type IdentityWarning } from '../lib/identity-guard';
 import { SearchPicker, type SearchPickerItem } from './SearchPicker';
 
 export function Field({
@@ -134,6 +136,51 @@ export function AdAccountSelect({
 
 const NONE = '__none__';
 
+/** One tap to what this product (else this store) used before: still a choice. */
+function UsedBefore({ row, name, onPick, disabled }: { row: LauncherUsageRow | null; name: string; onPick: (id: string) => void; disabled?: boolean }) {
+  if (!row) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => onPick(row.id)}
+      disabled={disabled}
+      className="flex w-full min-w-0 items-center gap-1 text-left text-[11px] font-medium text-teal-700 hover:underline disabled:text-slate-400"
+    >
+      <Sparkles className="h-3 w-3 shrink-0" />
+      <span className="truncate">Use {name} ({usageLabel(row)})</span>
+    </button>
+  );
+}
+
+/**
+ * Page and pixel unlike what this product and store have used. Launching stays
+ * possible — a new page can be right — but only after saying so.
+ */
+export function IdentityGuard({ warnings, confirmed, onConfirm, disabled, className }: {
+  warnings: IdentityWarning[];
+  confirmed: boolean;
+  onConfirm: (checked: boolean) => void;
+  disabled?: boolean;
+  className?: string;
+}) {
+  if (warnings.length === 0) return null;
+  return (
+    <div role="alert" className={cn('space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900', className)}>
+      <div className="flex items-start gap-2">
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+        <div className="min-w-0 space-y-1">
+          <p className="font-semibold">Check this is the right page and pixel</p>
+          {warnings.map(w => <p key={`${w.kind}:${w.id}`} className="break-words">{w.message}</p>)}
+        </div>
+      </div>
+      <label className="flex cursor-pointer items-center gap-2 pl-6 font-medium">
+        <Checkbox checked={confirmed} onCheckedChange={v => onConfirm(v === true)} disabled={disabled} aria-label="This is correct, launch with this page and pixel" />
+        This is correct, launch with this page and pixel
+      </label>
+    </div>
+  );
+}
+
 export function PixelField({
   options,
   value,
@@ -141,7 +188,8 @@ export function PixelField({
   required,
   loading,
   disabled,
-  label = 'Pixel'
+  label = 'Pixel',
+  usage
 }: {
   options: LauncherOptions | null;
   value: string;
@@ -150,9 +198,15 @@ export function PixelField({
   loading?: boolean;
   disabled?: boolean;
   label?: string;
+  /** How past launches used each pixel. */
+  usage?: LauncherUsageRow[];
 }) {
-  const pixels = options?.pixels ?? [];
+  const used = (id: string) => usage?.find(u => u.id === id);
+  const rank = (id: string) => (used(id)?.productAds ?? 0) * 1e6 + (used(id)?.storeAds ?? 0);
+  // Used for this product first: the likely pick sits on top.
+  const pixels = [...(options?.pixels ?? [])].sort((a, b) => rank(b.externalId) - rank(a.externalId));
   const manual = !!options && pixels.length === 0;
+  const suggested = value ? null : suggestedRow(usage, pixels.map(p => p.externalId));
   return (
     <Field
       label={<>{label}{required && <span className="text-rose-500"> *</span>}</>}
@@ -173,12 +227,14 @@ export function PixelField({
                 <span className="flex min-w-0 items-center gap-2">
                   <span className="truncate">{p.name || 'Pixel'}</span>
                   <span className="shrink-0 font-mono text-[10px] text-slate-400">{p.externalId}</span>
+                  {usageLabel(used(p.externalId)) && <span className="shrink-0 text-[10px] text-teal-700">{usageLabel(used(p.externalId))}</span>}
                 </span>
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
       )}
+      <UsedBefore row={suggested} name={pixels.find(p => p.externalId === suggested?.id)?.name || 'this pixel'} onPick={onChange} disabled={disabled} />
     </Field>
   );
 }
@@ -199,7 +255,8 @@ export function PageField({
   onChange,
   loading,
   disabled,
-  modal
+  modal,
+  usage
 }: {
   options: LauncherOptions | null;
   value: string;
@@ -208,16 +265,25 @@ export function PageField({
   disabled?: boolean;
   /** Inside a Dialog. */
   modal?: boolean;
+  /** How past launches used each page. */
+  usage?: LauncherUsageRow[];
 }) {
-  const pages = options?.pages ?? [];
+  const used = (id: string) => usage?.find(u => u.id === id);
+  const rank = (id: string) => (used(id)?.productAds ?? 0) * 1e6 + (used(id)?.storeAds ?? 0);
+  // Used for this product first: the likely pick sits on top.
+  const pages = [...(options?.pages ?? [])].sort((a, b) => rank(b.externalId) - rank(a.externalId));
   const manual = !!options && pages.length === 0;
-  const items: SearchPickerItem[] = pages.map(p => ({
-    value: p.externalId,
-    label: p.name,
-    keywords: [p.externalId],
-    leading: <PageAvatar name={p.name} pictureUrl={p.pictureUrl} />,
-    sub: <>{p.linked ? 'In this ad account · ' : ''}<span className="font-mono">{p.externalId}</span></>
-  }));
+  const suggested = value ? null : suggestedRow(usage, pages.map(p => p.externalId));
+  const items: SearchPickerItem[] = pages.map(p => {
+    const tag = usageLabel(used(p.externalId));
+    return {
+      value: p.externalId,
+      label: p.name,
+      keywords: [p.externalId],
+      leading: <PageAvatar name={p.name} pictureUrl={p.pictureUrl} />,
+      sub: <>{tag && <span className="text-teal-700">{tag} · </span>}{p.linked ? 'In this ad account · ' : ''}<span className="font-mono">{p.externalId}</span></>
+    };
+  });
   return (
     <Field
       label={<>Facebook page<span className="text-rose-500"> *</span></>}
@@ -239,6 +305,7 @@ export function PageField({
           modal={modal}
         />
       )}
+      <UsedBefore row={suggested} name={pages.find(p => p.externalId === suggested?.id)?.name || 'this page'} onPick={onChange} disabled={disabled} />
     </Field>
   );
 }

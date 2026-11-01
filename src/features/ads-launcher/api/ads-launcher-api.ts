@@ -7,6 +7,7 @@
  */
 import { apiFetch, ApiError } from '@/utils/apiClient';
 import type {
+  LauncherUsage,
   CreativeDto,
   InterestOption,
   LandingStore,
@@ -75,6 +76,9 @@ export const launcherApi = {
   /** Detailed-targeting interests (q ≥ 2 characters). */
   interests: (adAccountId: string, q: string) =>
     call<{ items: InterestOption[] }>(`/api/ads-launcher/interests${qs({ adAccountId, q })}`),
+  /** Pages and pixels past launches used, for suggestions and wrong-pick warnings. */
+  usage: (adAccountId: string, productId?: string | null) =>
+    call<LauncherUsage>(`/api/ads-launcher/usage${qs({ adAccountId, productId: productId ?? undefined })}`),
   /** Campaigns the launcher created in the active store, newest first. */
   history: (params: { page?: number; pageSize?: number }) =>
     call<LaunchHistoryPage>(`/api/ads-launcher/history${qs(params)}`)

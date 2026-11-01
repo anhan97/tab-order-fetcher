@@ -10,11 +10,11 @@ describe('initialPageId', () => {
     expect(initialPageId([page('1', 'A')], '')).toBe('1');
   });
 
-  it('many pages, exactly one linked → the linked one', () => {
-    expect(initialPageId([page('1', 'A'), page('2', 'B', true), page('3', 'C')], '3')).toBe('2');
+  it('many pages: never guesses, not even the only linked one', () => {
+    expect(initialPageId([page('1', 'A'), page('2', 'B', true), page('3', 'C')], '')).toBe('');
   });
 
-  it('otherwise the remembered page if still offered, else none', () => {
+  it('otherwise what is picked if still offered, else none', () => {
     const pages = [page('1', 'A', true), page('2', 'B', true), page('3', 'C')];
     expect(initialPageId(pages, '3')).toBe('3');
     expect(initialPageId(pages, '9')).toBe('');

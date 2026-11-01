@@ -9,15 +9,14 @@ import type { LauncherPage } from '@contract/ads-launcher';
 export const PAGE_LIST_LIMIT = 100;
 
 /**
- * The page to select when an account's options arrive:
- * exactly one page → it; else exactly one linked page → it; else the
- * remembered page if it is still offered; else none.
+ * The page to keep selected as an account's options arrive: exactly one page
+ * → it (it cannot be wrong); else what is picked, if still offered; else none.
+ * Anything smarter (one linked page, the last one used) picks wrong silently —
+ * with several pages the user chooses.
  */
-export function initialPageId(pages: LauncherPage[], remembered: string): string {
+export function initialPageId(pages: LauncherPage[], current: string): string {
   if (pages.length === 1) return pages[0].externalId;
-  const linked = pages.filter(p => p.linked);
-  if (linked.length === 1) return linked[0].externalId;
-  return pages.some(p => p.externalId === remembered) ? remembered : '';
+  return pages.some(p => p.externalId === current) ? current : '';
 }
 
 const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');

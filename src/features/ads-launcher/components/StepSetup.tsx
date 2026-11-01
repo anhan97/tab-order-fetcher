@@ -6,12 +6,13 @@ import { AlertTriangle, Package, RotateCcw } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
-import { DEFAULT_URL_TAGS, LIMITS, type LauncherOptions, type ProductOption } from '@contract/ads-launcher';
+import { DEFAULT_URL_TAGS, LIMITS, type LauncherOptions, type LauncherUsage, type ProductOption } from '@contract/ads-launcher';
 import type { LandingGroup } from '../lib/landing';
 import { CUSTOM_LANDING, displayLinkFor } from '../lib/landing';
 import type { LaunchSetup } from '../lib/structure';
 import type { LauncherProduct } from '../hooks/use-launcher-model';
-import { Field, InstagramField, LandingSelect, PageField, PixelField, ProductSelect } from './setup-fields';
+import { Field, IdentityGuard, InstagramField, LandingSelect, PageField, PixelField, ProductSelect } from './setup-fields';
+import type { IdentityWarning } from '../lib/identity-guard';
 import { IssuesList } from './IssuesList';
 
 export interface StepSetupProps {
@@ -23,6 +24,8 @@ export interface StepSetupProps {
   productsLoading: boolean;
   onProduct: (id: string) => void;
   options: LauncherOptions | null;
+  usage?: LauncherUsage | null;
+  identity?: { warnings: IdentityWarning[]; confirmed: boolean; onConfirm: (checked: boolean) => void };
   optionsLoading: boolean;
   optionsError: string | null;
   onReloadOptions?: () => void;
@@ -125,6 +128,7 @@ export function StepSetup(props: StepSetupProps) {
             required={props.pixelRequired}
             loading={props.optionsLoading}
             disabled={disabled}
+            usage={props.usage?.pixels}
           />
           <PageField
             options={options}
@@ -132,6 +136,7 @@ export function StepSetup(props: StepSetupProps) {
             onChange={pageId => props.onSetup({ pageId })}
             loading={props.optionsLoading}
             disabled={disabled}
+            usage={props.usage?.pages}
           />
           <InstagramField
             options={options}
@@ -142,6 +147,7 @@ export function StepSetup(props: StepSetupProps) {
             disabled={disabled}
           />
         </div>
+        {props.identity && <IdentityGuard {...props.identity} disabled={disabled} className="mt-3" />}
       </Section>
 
       <Section

@@ -54,7 +54,7 @@ export function StepReview(props: StepReviewProps) {
           <Lock className="h-3.5 w-3.5 shrink-0" />
           {props.run.phase === 'running'
             ? 'Editing is locked while the campaigns are being sent.'
-            : 'This launch is done. "Launch more" starts a new one with the same setup.'}
+            : 'This launch is done. "Launch more" starts a new one: pick the page and pixel again.'}
         </p>
       )}
 

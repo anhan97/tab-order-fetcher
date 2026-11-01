@@ -19,6 +19,7 @@ export const launcherKeys = {
   posts: (store: string) => [...launcherKeys.all, store, 'posts'] as const,
   postList: (store: string, params: object) => [...launcherKeys.posts(store), params] as const,
   interests: (store: string, adAccountId: string, q: string) => [...launcherKeys.all, store, 'interests', adAccountId, q] as const,
+  usage: (store: string, adAccountId: string, productId: string) => [...launcherKeys.all, store, 'usage', adAccountId, productId] as const,
   history: (store: string, params: object) => [...launcherKeys.all, store, 'history', params] as const
 };
 
@@ -66,6 +67,21 @@ export function useLauncherOptions(adAccountId: string | null | undefined) {
     gcTime: 30 * 60_000,
     refetchOnWindowFocus: false,
     retry: (count, err) => count < 1 && ![403, 502].includes((err as { status?: number })?.status ?? 0)
+  });
+}
+
+/**
+ * Pages and pixels past launches used. Only a hint: when it fails the launcher
+ * still works, with no suggestions and no warnings.
+ */
+export function useLauncherUsage(adAccountId: string | null | undefined, productId: string | null | undefined) {
+  const store = useStoreKey();
+  return useQuery({
+    queryKey: launcherKeys.usage(store, adAccountId ?? '', productId ?? ''),
+    queryFn: () => launcherApi.usage(adAccountId!, productId),
+    enabled: !!adAccountId,
+    staleTime: 60_000,
+    retry: false
   });
 }
 
