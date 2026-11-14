@@ -3,7 +3,7 @@
  * and its blocking issues (§3.2).
  */
 import { useState, type ReactNode } from 'react';
-import type { ExistingCampaign, LaunchPreset, LaunchPresetConfig, NodeStatus } from '@contract/ads-launcher';
+import type { ExistingCampaign, LaunchPreset, LaunchPresetConfig, LauncherAudience, NodeStatus } from '@contract/ads-launcher';
 import type { PoolItem } from '../lib/pool';
 import type { LaunchTarget, PlannedAdset, StructurePlan } from '../lib/structure';
 import { AdsetEditDialog } from './AdsetEditDialog';
@@ -39,9 +39,13 @@ export interface StepStructureProps {
   noAccount: boolean;
   existingCampaign: ExistingCampaign | null;
   currency: string | null;
+  /** Custom audiences of the picked ad account; null = none picked yet. */
+  audiences: LauncherAudience[] | null;
   plan: StructurePlan | null;
   pool: PoolItem[];
   onOverride: (key: string, itemKeys: string[] | null) => void;
+  /** null = back to the name the template gives. */
+  onRenameCampaign: (index: number, name: string | null) => void;
   issues: string[];
   disabled?: boolean;
 }
@@ -90,6 +94,7 @@ export function StepStructure(props: StepStructureProps) {
           onSaveAsNew={props.onSaveAsNew}
           onStatus={props.onStatus}
           currency={props.currency}
+          audiences={props.audiences}
           disabled={disabled}
         />
       )}
@@ -127,6 +132,7 @@ export function StepStructure(props: StepStructureProps) {
             existingCampaign={props.existingCampaign}
             currency={props.currency}
             onEditAdset={setEditing}
+            onRenameCampaign={props.onRenameCampaign}
             disabled={disabled}
           />
         ) : (

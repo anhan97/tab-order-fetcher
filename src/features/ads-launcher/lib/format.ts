@@ -8,7 +8,7 @@ import type {
   Objective,
   OptimizationGoal
 } from '@contract/ads-launcher';
-import { bidStrategyLabel, type Audience, type ExistingCampaign, type LaunchPresetConfig } from '@contract/ads-launcher';
+import { bidStrategyLabel, type Audience, type ExistingCampaign, type LaunchPresetConfig, type Lifecycle } from '@contract/ads-launcher';
 import { genderLabel, optimizationGoalLabel } from './structure';
 
 export const OBJECTIVE_LABELS: Record<Objective, string> = {
@@ -79,6 +79,21 @@ export function detailedTargetingText(a: Audience | null | undefined): string {
     inc ? `+${inc} audience${inc === 1 ? '' : 's'}` : '',
     exc ? `−${exc}` : '',
     int ? `${int} interest${int === 1 ? '' : 's'}` : ''
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** "New customers only · buyers of 180 days · 2 lists · −1 engaged"; '' when the ad sets reach everyone. */
+export function lifecycleText(l: Lifecycle | null | undefined): string {
+  if (!l || l.strategy !== 'new_customers') return '';
+  const lists = l.existingCustomers?.length ?? 0;
+  const engaged = l.engagedAudiences?.length ?? 0;
+  return [
+    'New customers only',
+    l.purchaseWindowDays ? `buyers of ${l.purchaseWindowDays === 730 ? '2 years' : `${l.purchaseWindowDays} days`}` : '',
+    lists ? `${lists} list${lists === 1 ? '' : 's'}` : '',
+    engaged ? `−${engaged} engaged` : ''
   ]
     .filter(Boolean)
     .join(' · ');

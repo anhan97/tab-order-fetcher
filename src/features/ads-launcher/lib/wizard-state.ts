@@ -25,6 +25,8 @@ export interface WizardState {
   target: LaunchTarget;
   /** Hand-edited ad sets, `"c:s"` → item keys. */
   overrides: Record<string, string[]>;
+  /** Campaign names typed by hand, by campaign index (the rest follow the template). */
+  campaignNames: Record<number, string>;
   /** Copy edits by creative id. */
   copy: Record<string, CopyOverride>;
   /** `<input type="datetime-local">` value; '' = start now. */
@@ -50,6 +52,7 @@ export type WizardAction =
   | { type: 'saved'; presetId: string; config: LaunchPresetConfig }
   | { type: 'target'; target: LaunchTarget }
   | { type: 'override'; key: string; itemKeys: string[] | null }
+  | { type: 'campaignName'; index: number; name: string | null }
   | { type: 'copy'; creativeId: string; patch: CopyOverride }
   | { type: 'copy/reset'; creativeId: string }
   | { type: 'startTime'; value: string }
@@ -75,6 +78,7 @@ export function initialWizardState(memory: SetupMemory = {}, extra: Partial<Wiza
     dirty: false,
     target: { mode: 'new' },
     overrides: {},
+    campaignNames: {},
     copy: {},
     startTime: '',
     activeConfirmed: false,
@@ -97,11 +101,22 @@ function pruneOverrides(overrides: Record<string, string[]>, pool: PoolItem[]): 
 const sameStructure = (a: LaunchPresetConfig | null, b: LaunchPresetConfig | null) =>
   JSON.stringify(a?.structure ?? null) === JSON.stringify(b?.structure ?? null);
 
+/**
+ * Typed campaign names stay while the campaigns are still the same ones: a
+ * fixed number of them, unchanged. With one campaign per item / angle, any
+ * change of structure reshuffles which campaign is which.
+ */
+const sameCampaigns = (a: LaunchPresetConfig | null, b: LaunchPresetConfig | null) =>
+  !!a && !!b && a.structure.campaigns === b.structure.campaigns && (a.structure.campaigns !== 'n' || sameStructure(a, b));
+
 function withPool(state: WizardState, pool: PoolItem[]): WizardState {
   // Split by angle: another item can add an angle and shift every ad set, so
   // a hand edit no longer points at the ad set it was made for.
   const overrides = state.config?.structure.splitByAngle ? {} : pruneOverrides(state.overrides, pool);
-  return { ...state, pool, overrides };
+  // With one campaign per item / angle the pool decides which campaign is
+  // which, so a typed name would land on another campaign.
+  const campaignNames = state.config?.structure.campaigns === 'n' ? {} : state.campaignNames;
+  return { ...state, pool, overrides, campaignNames };
 }
 
 export function wizardReducer(state: WizardState, action: WizardAction): WizardState {
@@ -155,6 +170,8 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
         config: action.config,
         dirty: false,
         overrides: sameStructure(state.config, action.config) ? state.overrides : {},
+        // Another preset names its campaigns its own way.
+        campaignNames: action.presetId === state.presetId && sameCampaigns(state.config, action.config) ? state.campaignNames : {},
         activeConfirmed: false
       };
     case 'config':
@@ -163,6 +180,7 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
         config: action.config,
         dirty: true,
         overrides: sameStructure(state.config, action.config) ? state.overrides : {},
+        campaignNames: sameCampaigns(state.config, action.config) ? state.campaignNames : {},
         activeConfirmed: action.config.status === 'ACTIVE' ? state.activeConfirmed : false
       };
     case 'saved':
@@ -174,6 +192,13 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
       if (action.itemKeys && action.itemKeys.length) overrides[action.key] = action.itemKeys;
       else delete overrides[action.key];
       return { ...state, overrides };
+    }
+    case 'campaignName': {
+      const campaignNames = { ...state.campaignNames };
+      const name = (action.name ?? '').trim();
+      if (name) campaignNames[action.index] = name;
+      else delete campaignNames[action.index];
+      return { ...state, campaignNames };
     }
     case 'copy':
       return { ...state, copy: { ...state.copy, [action.creativeId]: { ...state.copy[action.creativeId], ...action.patch } } };
@@ -204,6 +229,7 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
         identityAck: '',
         pool: [],
         overrides: {},
+        campaignNames: {},
         copy: {},
         target: { mode: 'new' },
         startTime: '',

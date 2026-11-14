@@ -8,6 +8,7 @@
  */
 import {
   LIMITS,
+  activeLifecycle,
   bidStrategyLabel,
   formatIssues,
   needsBidAmount,
@@ -21,6 +22,7 @@ import {
   type LaunchAdSpec,
   type LaunchAdsetSpec,
   type LaunchCampaignSpec,
+  type LaunchNewCustomers,
   type LaunchPresetConfig,
   type LaunchRequest,
   type LaunchTargeting,
@@ -209,6 +211,8 @@ export interface PlanInput {
   items: PoolItem[];
   /** Ad sets edited by hand: `"<campaignIndex>:<adsetIndex>"` → item keys. */
   overrides?: Record<string, string[]>;
+  /** Campaign names typed by hand, by campaign index; they win over the template. */
+  campaignNames?: Record<number, string>;
   product?: { title?: string | null; code?: string | null } | null;
   presetName?: string | null;
   now?: Date;
@@ -235,6 +239,9 @@ export interface PlannedAdset {
 export interface PlannedCampaign {
   index: number;
   name: string;
+  /** What the preset's template gives; `name` differs when it was typed by hand. */
+  templateName: string;
+  renamed: boolean;
   adsets: PlannedAdset[];
   adCount: number;
 }
@@ -302,7 +309,9 @@ export function planStructure(input: PlanInput): StructurePlan {
       angle: split && s.campaigns === 'n' ? angleOf(c, 0) : angleToken(itemsOf(unique(adsets.flatMap((a) => a.ids)))),
     }),
   );
-  const campaignNames = campaignTemplate.includes('{n}') ? rawCampaignNames : numberDuplicateNames(rawCampaignNames);
+  const templateNames = campaignTemplate.includes('{n}') ? rawCampaignNames : numberDuplicateNames(rawCampaignNames);
+  const typedName = (c: number) => (input.campaignNames?.[c] ?? '').replace(/\s+/g, ' ').trim().slice(0, LIMITS.nameLength);
+  const campaignNames = templateNames.map((name, c) => typedName(c) || name);
 
   // Split ad sets are told apart by their angle: name it even if the preset's
   // template does not, or they would only differ by a number.
@@ -338,7 +347,14 @@ export function planStructure(input: PlanInput): StructurePlan {
         overridden: a.overridden,
       };
     });
-    return { index: c, name: campaignName, adsets: planned, adCount: planned.reduce((n, a) => n + a.ads.length, 0) };
+    return {
+      index: c,
+      name: campaignName,
+      templateName: templateNames[c],
+      renamed: campaignName !== templateNames[c],
+      adsets: planned,
+      adCount: planned.reduce((n, a) => n + a.ads.length, 0),
+    };
   });
 
   const adsetCount = campaigns.reduce((n, c) => n + c.adsets.length, 0);
@@ -562,6 +578,17 @@ export function audienceRefIssues(
       }
     }
   }
+  const lifecycle = config.adset?.lifecycle;
+  if (lifecycle?.strategy === 'new_customers') {
+    for (const [refs, kind] of [
+      [lifecycle.existingCustomers, 'customer list'],
+      [lifecycle.engagedAudiences, 'engaged audience'],
+    ] as const) {
+      for (const ref of refs ?? []) {
+        if (!known.has(ref.id)) issues.push(`Customer lifecycle: ${kind} '${ref.name || ref.id}' is not in this ad account`);
+      }
+    }
+  }
   return unique(issues);
 }
 
@@ -625,6 +652,22 @@ export function targetingFor(audience: Audience | null, advantagePlacements: boo
   };
 }
 
+/**
+ * "Acquire new customers" as the launch sends it, or null when the ad sets
+ * reach everyone (strategy off, or not a Sales campaign).
+ */
+export function newCustomersFor(config: LaunchPresetConfig, objective: string | null | undefined): LaunchNewCustomers | null {
+  const lifecycle = activeLifecycle(config.adset.lifecycle, objective);
+  if (!lifecycle) return null;
+  const existing = refIds(lifecycle.existingCustomers);
+  const engaged = refIds(lifecycle.engagedAudiences);
+  return {
+    ...(lifecycle.purchaseWindowDays ? { purchaseWindowDays: lifecycle.purchaseWindowDays } : {}),
+    ...(existing.length ? { existingCustomerIds: existing } : {}),
+    ...(engaged.length ? { engagedAudienceIds: engaged } : {}),
+  };
+}
+
 export function buildStructureRequests(input: BuildInput): LaunchRequestDraft[] {
   const { plan, config, setup, target, existingCampaign } = input;
   const strategy: BidStrategy = config.campaign.bidStrategy ?? 'LOWEST_COST_WITHOUT_CAP';
@@ -634,6 +677,7 @@ export function buildStructureRequests(input: BuildInput): LaunchRequestDraft[] 
   const displayLink = setup.displayLink.trim();
   const startTime = input.startTime?.trim() || null;
   const instagramUserId = input.instagramUserId?.trim() && NUMERIC_ID.test(input.instagramUserId.trim()) ? input.instagramUserId.trim() : null;
+  const newCustomers = newCustomersFor(config, existing ? existingCampaign?.objective : config.campaign.objective);
 
   const amounts = (s: BidStrategy | null) => ({
     ...(needsBidAmount(s) && config.campaign.bidAmount ? { bidAmount: config.campaign.bidAmount } : {}),
@@ -671,6 +715,7 @@ export function buildStructureRequests(input: BuildInput): LaunchRequestDraft[] 
             conversionEvent: config.adset.conversionEvent,
             ...(pixelId ? { pixelId } : {}),
             targeting: targetingFor(pa.audience, config.adset.advantagePlacements),
+            ...(newCustomers ? { newCustomers } : {}),
             status: config.status,
             ...(startTime ? { startTime } : {}),
             ads: adsOf(pa.ads),

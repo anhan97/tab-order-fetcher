@@ -316,6 +316,8 @@ function AdsLauncherWizard({ userId }: { userId: string }) {
             plan={model.plan}
             pool={pool}
             onOverride={(key, itemKeys) => dispatch({ type: 'override', key, itemKeys })}
+            onRenameCampaign={(index, name) => dispatch({ type: 'campaignName', index, name })}
+            audiences={model.options ? model.options.audiences ?? [] : null}
             issues={structureIssues}
             disabled={locked}
           />

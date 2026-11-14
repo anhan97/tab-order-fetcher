@@ -1,5 +1,6 @@
 /**
- * New-order Telegram alerts for one store. Opened from the Stores page, so it
+ * Telegram alerts for one store: new orders, and ad accounts running out of
+ * billing threshold / spending limit. Opened from the Stores page, so it
  * addresses the store explicitly (not the sidebar's active store).
  */
 import { useEffect, useState } from 'react';
@@ -13,6 +14,7 @@ import {
 import { AlertTriangle, Loader2, Search, Send } from 'lucide-react';
 import { apiFetch } from '@/utils/apiClient';
 import { useToast } from '@/hooks/use-toast';
+import { AdAccountAlertsSection } from '@/components/AdAccountAlertsSection';
 
 interface Settings {
   enabled: boolean;
@@ -21,6 +23,8 @@ interface Settings {
   appBotAvailable: boolean;
   botUsername: string | null;
   error: string | null;
+  adAlerts: boolean;
+  adAlertPercent: number;
 }
 
 interface Chat { id: string; title: string; type: string }
@@ -34,6 +38,8 @@ export const TelegramAlertsDialog = ({ store, open, onOpenChange }: {
   const headers = { 'X-Shopify-Store-Domain': store.storeDomain };
   const [settings, setSettings] = useState<Settings | null>(null);
   const [enabled, setEnabled] = useState(false);
+  const [adAlerts, setAdAlerts] = useState(false);
+  const [adPercent, setAdPercent] = useState('80');
   const [chatId, setChatId] = useState('');
   const [botToken, setBotToken] = useState('');
   const [clearBot, setClearBot] = useState(false);
@@ -45,7 +51,10 @@ export const TelegramAlertsDialog = ({ store, open, onOpenChange }: {
     setBotToken(''); setClearBot(false); setChats(null);
     setBusy('load');
     apiFetch<Settings>('/api/notifications/telegram', { headers })
-      .then(s => { setSettings(s); setEnabled(s.enabled); setChatId(s.chatId ?? ''); })
+      .then(s => {
+        setSettings(s); setEnabled(s.enabled); setChatId(s.chatId ?? '');
+        setAdAlerts(!!s.adAlerts); setAdPercent(String(s.adAlertPercent ?? 80));
+      })
       .catch(e => toast({ title: 'Could not load Telegram settings', description: e?.message, variant: 'destructive' }))
       .finally(() => setBusy(null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -82,9 +91,10 @@ export const TelegramAlertsDialog = ({ store, open, onOpenChange }: {
       const botField = typedToken ? { botToken: typedToken } : clearBot ? { botToken: '' } : {};
       await apiFetch('/api/notifications/telegram', {
         method: 'PUT', headers,
-        body: JSON.stringify({ enabled, chatId: chatId.trim(), ...botField })
+        body: JSON.stringify({ enabled, chatId: chatId.trim(), adAlerts, adAlertPercent: Number(adPercent) || 80, ...botField })
       });
-      toast({ title: enabled ? 'New-order alerts on' : 'Telegram settings saved', description: store.name || store.storeDomain });
+      const on = [enabled && 'New-order', adAlerts && 'Ad account'].filter(Boolean).join(' + ');
+      toast({ title: on ? `${on} alerts on` : 'Telegram settings saved', description: store.name || store.storeDomain });
       onOpenChange(false);
     } catch (e: any) {
       toast({ title: 'Could not save', description: e?.message, variant: 'destructive' });
@@ -95,18 +105,18 @@ export const TelegramAlertsDialog = ({ store, open, onOpenChange }: {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="flex max-h-[90vh] max-w-lg flex-col">
         <DialogHeader>
-          <DialogTitle>Telegram order alerts</DialogTitle>
+          <DialogTitle>Telegram alerts</DialogTitle>
           <DialogDescription>
-            Post a message to Telegram whenever {store.name || store.storeDomain} gets a new order.
+            Post to Telegram when {store.name || store.storeDomain} gets a new order, or when one of its ad accounts is about to run out.
           </DialogDescription>
         </DialogHeader>
 
         {busy === 'load' || !settings ? (
           <div className="py-10 text-center text-slate-400"><Loader2 className="h-4 w-4 animate-spin inline mr-2" />Loading…</div>
         ) : (
-          <div className="space-y-5">
+          <div className="-mx-1 min-h-0 flex-1 space-y-5 overflow-y-auto px-1">
             {settings.error && (
               <div className="flex gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
                 <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
@@ -171,6 +181,15 @@ export const TelegramAlertsDialog = ({ store, open, onOpenChange }: {
                 )
               )}
             </div>
+
+            <AdAccountAlertsSection
+              headers={headers}
+              open={open}
+              enabled={adAlerts}
+              onEnabled={setAdAlerts}
+              percent={adPercent}
+              onPercent={setAdPercent}
+            />
           </div>
         )}
 

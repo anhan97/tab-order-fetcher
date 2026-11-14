@@ -183,6 +183,11 @@ model ShopifyStore {
   telegramChatId         String?
   telegramBotToken       String?
   telegramError          String?
+  // Ad account alerts to the same chat: billing threshold / account spending
+  // limit nearly used up, or the account stops delivering. Percent = how full
+  // a limit must be before the warning goes out.
+  telegramAdAlerts       Boolean   @default(false)
+  telegramAdAlertPercent Int       @default(80)
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
 
@@ -208,8 +213,41 @@ model ShopifyStore {
   members             StoreMember[]
   supplierSettlements SupplierSettlement[]
   adCreatives         AdCreative[]
+  adAccountWatches    AdAccountWatch[]
 
   @@unique([userId, storeDomain])
+}
+
+// One row per (store, ad account) the ad-account alert job watches: the last
+// billing figures Meta returned, and what has already been announced so each
+// threshold cycle / status change is announced once (services/ad-account-alerts).
+// Money is in the currency's minor unit, as Meta returns it — except
+// manualThreshold, which is what the user typed (major units).
+model AdAccountWatch {
+  id              String    @id @default(uuid())
+  storeId         String
+  adAccountId     String // digits, no act_
+  name            String?
+  currency        String?
+  accountStatus   Int? // Meta account_status (1 = active)
+  isPrepay        Boolean?
+  balance         String? // unbilled spend
+  thresholdAmount String? // billing threshold from Meta; null = not exposed to our token
+  manualThreshold String? // typed by the user; wins over Meta's
+  amountSpent     String?
+  spendCap        String? // account spending limit; "0" / null = none
+  thresholdLevel  Int       @default(0) // 0 quiet · 1 warned
+  capLevel        Int       @default(0) // 0 quiet · 1 warned · 2 reached
+  statusAlerted   Int? // last non-active account_status announced
+  muted           Boolean   @default(false)
+  lastError       String?
+  checkedAt       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  store ShopifyStore @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  @@unique([storeId, adAccountId])
 }
 
 // Admin-granted access to a store the user does NOT own.

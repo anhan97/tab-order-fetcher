@@ -241,11 +241,12 @@ export function useLauncherModel(state: WizardState, dispatch: Dispatch<WizardAc
             config: state.config,
             items: state.pool,
             overrides: state.overrides,
+            campaignNames: state.campaignNames,
             product: { title: productTitle, code: productCode },
             presetName
           })
         : null,
-    [state.config, state.pool, state.overrides, productTitle, productCode, presetName]
+    [state.config, state.pool, state.overrides, state.campaignNames, productTitle, productCode, presetName]
   );
 
   const setupProblems = useMemo(

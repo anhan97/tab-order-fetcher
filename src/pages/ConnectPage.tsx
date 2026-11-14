@@ -127,7 +127,7 @@ export const ConnectPage = () => {
                                                     size="icon"
                                                     className="h-8 w-8 text-slate-500 hover:text-teal-700"
                                                     onClick={() => setAlertsFor({ storeDomain: s.storeDomain, name: s.name })}
-                                                    title="Telegram order alerts"
+                                                    title="Telegram alerts: new orders, ad accounts"
                                                 >
                                                     <Bell className="h-4 w-4" />
                                                 </Button>

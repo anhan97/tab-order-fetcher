@@ -9,6 +9,7 @@ import {
   type BidStrategy,
   type CallToAction,
   type LaunchAdsetSpec,
+  type LaunchNewCustomers,
   type LaunchTargeting,
   type NodeStatus,
   type Objective,
@@ -141,6 +142,22 @@ export function adsetBidFields(a: NewAdset, holder: BidHolder): MetaFields {
   return out;
 }
 
+/**
+ * Meta's ad_set_goal for "Acquire new customers": type 2 leaves out existing
+ * customers, type 1 engaged people as well. Existing customers are the given
+ * custom audiences and / or everyone who purchased in the last N days.
+ */
+export function adSetGoalFields(n: LaunchNewCustomers): MetaFields {
+  const existing = n.existingCustomerIds ?? [];
+  const engaged = n.engagedAudienceIds ?? [];
+  return {
+    type: engaged.length ? 1 : 2,
+    ...(existing.length ? { existing_customers_exclusions: existing } : {}),
+    ...(engaged.length ? { engaged_audiences_exclusions: engaged } : {}),
+    ...(n.purchaseWindowDays ? { existing_customers_auto_exclusion_retention_days: n.purchaseWindowDays } : {})
+  };
+}
+
 export function adsetFields(a: NewAdset, ctx: { campaignId: string; holder: BidHolder; pixelId?: string }): MetaFields {
   const fields: MetaFields = {
     name: a.name,
@@ -158,6 +175,7 @@ export function adsetFields(a: NewAdset, ctx: { campaignId: string; holder: BidH
       custom_event_type: a.optimizationGoal === 'VALUE' ? 'PURCHASE' : a.conversionEvent
     };
   }
+  if (a.newCustomers) fields.ad_set_goal = adSetGoalFields(a.newCustomers);
   if (a.startTime) fields.start_time = a.startTime;
   return fields;
 }

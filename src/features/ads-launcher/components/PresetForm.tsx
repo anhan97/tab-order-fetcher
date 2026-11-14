@@ -25,6 +25,7 @@ import {
   type CallToAction,
   type ConversionEvent,
   type LaunchPresetConfig,
+  type LauncherAudience,
   type NodeStatus,
   type Objective,
   type OptimizationGoal
@@ -32,6 +33,7 @@ import {
 import { CTA_LABELS, EVENT_LABELS, OBJECTIVE_LABELS } from '../lib/format';
 import { optimizationGoalLabel } from '../lib/structure';
 import { AudiencesEditor } from './AudiencesEditor';
+import { LifecycleFields } from './LifecycleFields';
 import { StructureFields } from './StructureFields';
 import { Field } from './setup-fields';
 
@@ -48,6 +50,8 @@ export interface PresetFormProps {
   /** ACTIVE goes through a confirmation in the parent. */
   onStatus: (status: NodeStatus) => void;
   currency?: string | null;
+  /** Custom audiences of the picked ad account; null = none picked yet. */
+  audiences?: LauncherAudience[] | null;
   disabled?: boolean;
   defaultOpen?: boolean;
 }
@@ -227,6 +231,13 @@ export function PresetForm(props: PresetFormProps) {
               </Label>
             </div>
             <AudiencesEditor audiences={config.adset.audiences} onChange={audiences => setAdset({ audiences })} disabled={disabled} />
+            <LifecycleFields
+              lifecycle={config.adset.lifecycle}
+              onChange={lifecycle => setAdset({ lifecycle })}
+              objective={config.campaign.objective}
+              audiences={props.audiences ?? null}
+              disabled={disabled}
+            />
           </Block>
 
           <Block title="Ad & status" className="lg:col-span-2">

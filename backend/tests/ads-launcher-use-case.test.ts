@@ -169,6 +169,21 @@ describe('LaunchAds', () => {
     expect(items.every(i => i.object_story_spec.instagram_user_id === '900000000000301')).toBe(true);
   });
 
+  it('"acquire new customers" reaches the ad set as ad_set_goal; without it nothing is sent', async () => {
+    const { writer, deps: d } = deps();
+    await launchAds(request({}, [
+      newAdset('New', [{ creativeId: C1 }], { newCustomers: { purchaseWindowDays: 180, existingCustomerIds: ['900000000000401'] } }),
+      newAdset('All', [{ creativeId: C1 }])
+    ]), d);
+    const [first, second] = writer.calls.filter(c => c.op === 'createAdSet').map(c => c.payload as any);
+    expect(first.ad_set_goal).toEqual({
+      type: 2,
+      existing_customers_exclusions: ['900000000000401'],
+      existing_customers_auto_exclusion_retention_days: 180
+    });
+    expect(second).not.toHaveProperty('ad_set_goal');
+  });
+
   it('targeting audiences and interests reach the ad set', async () => {
     const { writer, deps: d } = deps();
     await launchAds(request({}, [newAdset('A', [{ creativeId: C1 }], {

@@ -628,6 +628,7 @@ export async function launchAds(req: LaunchRequest, deps: LaunchDeps): Promise<L
               bid_amount: fields.bid_amount ?? null,
               bid_constraints: fields.bid_constraints ?? null,
               promoted_object: fields.promoted_object ?? null,
+              ...(fields.ad_set_goal ? { ad_set_goal: fields.ad_set_goal } : {}),
               ...(deps.isDemo ? { demo: true } : {})
             }
           })).id;

@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { AlertTriangle, Pencil } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
+  activeLifecycle,
   bidStrategyLabel,
   needsPixel,
   type ExistingCampaign,
@@ -22,6 +23,7 @@ import {
   ctaLabel,
   formatMoney,
   goalLabel,
+  lifecycleText,
   objectiveLabel
 } from '../lib/format';
 import type { IdentityWarning } from '../lib/identity-guard';
@@ -71,6 +73,7 @@ export function LaunchSummary(props: LaunchSummaryProps) {
   const pixel = options?.pixels.find(p => p.externalId === setup.pixelId) ?? null;
   const existing = target.mode === 'existing' ? target : null;
   const existingAdset = existing?.adsetId ? existingCampaign?.adsets.find(a => a.externalId === existing.adsetId) ?? null : null;
+  const lifecycle = lifecycleText(activeLifecycle(config.adset.lifecycle, existing ? existingCampaign?.objective : config.campaign.objective));
   const pixelMissing = needsPixel(config.adset.optimizationGoal) && !setup.pixelId && !existingAdset;
   const fromCreative = props.pool.some(i => i.kind === 'creative');
   const adsets = plan.campaigns.flatMap(c => c.adsets);
@@ -158,6 +161,7 @@ export function LaunchSummary(props: LaunchSummaryProps) {
                   {config.campaign.budgetMode === 'ABO' || (existing && !(existingCampaign?.dailyBudget || existingCampaign?.lifetimeBudget))
                     ? ` · ${formatMoney(config.campaign.dailyBudget, currency)}/day · ${bidSummary(config, currency)}`
                     : ''}
+                  {lifecycle ? ` · ${lifecycle}` : ''}
                 </span>
               </li>
             ))}

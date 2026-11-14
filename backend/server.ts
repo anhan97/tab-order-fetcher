@@ -24,6 +24,7 @@ import { startOrderSyncScheduler } from './src/jobs/order-sync-scheduler';
 // import { startAdluxScheduler } from './src/jobs/fb-adlux-scheduler';
 import { startFbTokenRefreshScheduler } from './src/jobs/fb-token-refresh';
 import { startFbMetricsScheduler } from './src/jobs/fb-metrics-scheduler';
+import { startAdAccountAlertScheduler } from './src/jobs/ad-account-alert-scheduler';
 import config from './src/config/app';
 
 const app = express();
@@ -108,4 +109,5 @@ app.listen(port, () => {
     startFbMetricsScheduler();
   }
   startOrderSyncScheduler();
+  startAdAccountAlertScheduler();
 });

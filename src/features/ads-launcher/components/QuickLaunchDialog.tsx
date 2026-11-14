@@ -54,7 +54,8 @@ export function QuickLaunchDialog(props: QuickLaunchDialogProps) {
       <DialogContent
         className="flex max-h-[92vh] w-[calc(100vw-1.5rem)] max-w-3xl flex-col gap-0 overflow-hidden p-0"
         onInteractOutside={e => busy && e.preventDefault()}
-        onEscapeKeyDown={e => busy && e.preventDefault()}
+        // Esc in the campaign-name box cancels the rename, not the whole dialog.
+        onEscapeKeyDown={e => (busy || e.target instanceof HTMLTextAreaElement) && e.preventDefault()}
       >
         {props.open && <QuickLaunchBody {...props} onBusy={setBusy} onClose={close} />}
       </DialogContent>
@@ -245,7 +246,16 @@ function QuickLaunchBody({
           />
         )}
         {config && model.plan && (
-          <StructureDiagram plan={model.plan} config={config} target={state.target} existingCampaign={null} currency={model.currency} compact />
+          <StructureDiagram
+            plan={model.plan}
+            config={config}
+            target={state.target}
+            existingCampaign={null}
+            currency={model.currency}
+            onRenameCampaign={(index, name) => dispatch({ type: 'campaignName', index, name })}
+            disabled={locked}
+            compact
+          />
         )}
         {run.phase === 'idle' && <IssuesList issues={issues} okText="Ready to launch." />}
       </div>
