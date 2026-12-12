@@ -71,6 +71,9 @@ model User {
   // StoreMember rows this user handed out (admin audit trail).
   storeGrantsMade  StoreMember[] @relation("StoreMemberGrantedBy")
 
+  // Long-lived read-only tokens for agents (MCP at /api/mcp).
+  apiTokens ApiToken[]
+
   @@index([role])
 }
 
@@ -96,6 +99,29 @@ model RefreshToken {
 // UI; every user's "Kết nối qua Shopify" uses this. Singleton row id="singleton".
 // Secret encrypted at rest (enc2:). Falls back to env SHOPIFY_CLIENT_ID/SECRET
 // when no row exists.
+// Read-only token an agent uses to call the MCP endpoint (/api/mcp) as this
+// user. Never grants more than the user has: every call still resolves the
+// store through the user's own ownership / StoreMember grant. Only the
+// SHA-256 of the token is stored; the plain token is shown once at creation.
+model ApiToken {
+  id         String    @id @default(uuid())
+  userId     String
+  name       String
+  tokenHash  String    @unique
+  // First characters of the token ("mcp_AbCd…"), to tell tokens apart in the UI.
+  prefix     String
+  // Limit to these stores (ShopifyStore.id); empty = every store the user can open.
+  storeIds   String[]  @default([])
+  lastUsedAt DateTime?
+  expiresAt  DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
 model ShopifyAppConfig {
   id           String   @id @default("singleton")
   clientId     String

@@ -21,6 +21,7 @@ export default defineConfig(({ mode }) => {
         // Ads Launcher contract lives with the API (backend/src/ads-launcher)
         // so both ends parse with the same zod schemas.
         '@contract/ads-launcher': path.resolve(__dirname, './backend/src/ads-launcher/contract.ts'),
+        '@contract/ecom-metrics': path.resolve(__dirname, './backend/src/lib/ecom-metrics.ts'),
       },
       // The contract imports zod from backend/; use the web app's copy.
       dedupe: ['zod'],
