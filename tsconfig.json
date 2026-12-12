@@ -8,7 +8,8 @@
     "baseUrl": ".",
     "paths": {
       "@/*": ["./src/*"],
-      "@contract/ads-launcher": ["./backend/src/ads-launcher/contract.ts"]
+      "@contract/ads-launcher": ["./backend/src/ads-launcher/contract.ts"],
+      "@contract/ecom-metrics": ["./backend/src/lib/ecom-metrics.ts"]
     },
     "noImplicitAny": false,
     "noUnusedParameters": false,

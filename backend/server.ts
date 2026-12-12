@@ -17,6 +17,8 @@ import adminRoutes from './src/routes/admin.routes';
 import ordersRoutes from './src/routes/orders.routes';
 import shopifyOAuthRoutes from './src/routes/shopify-oauth.routes';
 import webhooksRoutes from './src/routes/webhooks.routes';
+import mcpRoutes from './src/routes/mcp.routes';
+import apiTokensRoutes from './src/routes/api-tokens.routes';
 import { startPLScheduler } from './src/jobs/pl-scheduler';
 import { startOrderSyncScheduler } from './src/jobs/order-sync-scheduler';
 // Adlux scheduler retired — System User mode was rolled back to a simple
@@ -75,6 +77,9 @@ app.use('/api/pl', plRoutes);
 app.use('/api/ads-launcher', adsLauncherRoutes);
 app.use('/api/launch-presets', launchPresetsRoutes);
 app.use('/api/creatives', creativesRoutes);
+// Agents: read-only store metrics over MCP, authed by per-user API tokens.
+app.use('/api/mcp', mcpRoutes);
+app.use('/api/api-tokens', apiTokensRoutes);
 
 // Creative media (unguessable uuid file names). Public on purpose: <img>/<video>
 // tags can't send a Bearer token, and Meta pulls videos by URL (§4.3).

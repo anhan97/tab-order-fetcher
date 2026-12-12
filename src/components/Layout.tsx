@@ -33,9 +33,11 @@ import {
     ShieldCheck,
     PackageOpen,
     Images,
-    Rocket
+    Rocket,
+    KeyRound
 } from 'lucide-react';
 import { useState } from 'react';
+import { ApiTokensDialog } from '@/components/ApiTokensDialog';
 
 const PAGE_SUBTITLES: Record<string, string> = {
     Dashboard: 'KPIs, daily breakdown, and order list',
@@ -66,6 +68,7 @@ export const Layout = () => {
     const location = useLocation();
     const navigate = useNavigate();
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+    const [apiTokensOpen, setApiTokensOpen] = useState(false);
 
     const handleLogout = () => {
         logout();
@@ -295,6 +298,10 @@ export const Layout = () => {
                                             Manage stores
                                         </Link>
                                     </DropdownMenuItem>
+                                    <DropdownMenuItem onClick={() => setApiTokensOpen(true)} className="cursor-pointer">
+                                        <KeyRound className="h-4 w-4 mr-2" />
+                                        API tokens (MCP)
+                                    </DropdownMenuItem>
                                     <DropdownMenuSeparator />
                                     <DropdownMenuItem onClick={handleLogout} className="text-rose-600 focus:text-rose-700 cursor-pointer">
                                         <SignOutIcon className="h-4 w-4 mr-2" />
@@ -305,6 +312,8 @@ export const Layout = () => {
                         )}
                     </div>
                 </header>
+
+                <ApiTokensDialog open={apiTokensOpen} onOpenChange={setApiTokensOpen} />
 
                 {/* Page Content */}
                 <main className="flex-1 overflow-y-auto p-4 sm:p-8">

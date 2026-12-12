@@ -440,6 +440,112 @@ export async function listSnapshots(userId: string, storeId: string, from: Date,
   });
 }
 
+/** Days before today that are re-aggregated live on every read. */
+export const RECENT_RECOMPUTE_DAYS = 3;
+
+/**
+ * Daily P&L rows for the local-calendar days [fromCal, toCal] — markers from
+ * localCalendarDateUTC. The one source for the dashboard (/api/pl/daily) and
+ * the MCP, so both report the same numbers:
+ *
+ *   today        → live recompute (5min memoised via getTodayLive)
+ *   last 3 days  → live recompute on every call, overriding DailyPLSnapshot:
+ *                  FB keeps updating yesterday's spend for hours/days after
+ *                  EOD (delayed attribution), so the frozen row lags.
+ *   older        → the stored DailyPLSnapshot row (stable data).
+ */
+export async function getDailyRange(
+  userId: string,
+  storeId: string,
+  fromCal: Date,
+  toCal: Date,
+  tz: number
+): Promise<{
+  snapshots: any[];
+  today: { breakdown: PLBreakdown; date: string; computedAt: string; ageSeconds: number } | null;
+}> {
+  const todayCal = localCalendarDateUTC(new Date(), tz);
+  const fromKey = fromCal.toISOString().slice(0, 10);
+  const toKey = toCal.toISOString().slice(0, 10);
+  const todayKey = todayCal.toISOString().slice(0, 10);
+
+  const snapshots = await listSnapshots(userId, storeId, fromCal, toCal, tz);
+
+  // Build the set of recent days that need live re-aggregation (excluding
+  // today which is handled separately by getTodayLive).
+  const recentDays: Date[] = [];
+  for (let i = 1; i <= RECENT_RECOMPUTE_DAYS; i++) {
+    const d = new Date(todayCal.getTime() - i * 86_400_000);
+    const k = d.toISOString().slice(0, 10);
+    if (k >= fromKey && k <= toKey) recentDays.push(d);
+  }
+
+  // Re-aggregate each recent day in parallel (cache hits make this cheap).
+  const recentBreakdowns = await Promise.all(
+    recentDays.map(async d => ({
+      date: d,
+      breakdown: await aggregateForDate(userId, storeId, d, tz)
+    }))
+  );
+
+  // Index DB snapshots by date string so we can replace selectively.
+  let merged = (snapshots as any[]).map(s => ({ ...s }));
+  const byDateKey = new Map<string, any>();
+  for (const s of merged) {
+    const k = s.date instanceof Date ? s.date.toISOString().slice(0, 10) : String(s.date).slice(0, 10);
+    byDateKey.set(k, s);
+  }
+
+  // Override frozen DailyPLSnapshot rows with live re-aggregation for
+  // the recent window. Either upsert-in-place if a row already existed,
+  // or push a fresh row if it didn't.
+  for (const { date, breakdown } of recentBreakdowns) {
+    const k = date.toISOString().slice(0, 10);
+    const existing = byDateKey.get(k);
+    const fresh = {
+      userId,
+      storeId,
+      date,
+      currency: 'USD',
+      isFinalized: existing?.isFinalized ?? false,
+      computedAt: new Date().toISOString(),
+      ...breakdown
+    };
+    if (existing) {
+      Object.assign(existing, fresh);
+    } else {
+      merged.push(fresh);
+      byDateKey.set(k, fresh);
+    }
+  }
+
+  // Today live (5min memoised) — special-cased separately so the response
+  // also surfaces the freshness metadata.
+  let liveToday: { breakdown: any; date: string; computedAt: string; ageSeconds: number } | null = null;
+  if (todayKey >= fromKey && todayKey <= toKey) {
+    liveToday = await getTodayLive(userId, storeId, tz);
+    const existingToday = byDateKey.get(liveToday.date);
+    const todayRow = {
+      userId,
+      storeId,
+      date: new Date(liveToday.date + 'T00:00:00Z'),
+      currency: 'USD',
+      isFinalized: false,
+      computedAt: liveToday.computedAt,
+      ...liveToday.breakdown
+    };
+    if (existingToday) Object.assign(existingToday, todayRow);
+    else merged.push(todayRow);
+  }
+
+  merged.sort((a: any, b: any) => {
+    const da = a.date instanceof Date ? a.date.getTime() : new Date(a.date).getTime();
+    const db = b.date instanceof Date ? b.date.getTime() : new Date(b.date).getTime();
+    return da - db;
+  });
+  return { snapshots: merged, today: liveToday };
+}
+
 /**
  * Recompute snapshots for ALL active stores belonging to a user — used by cron.
  */

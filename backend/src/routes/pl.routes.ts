@@ -4,7 +4,7 @@ import {
   aggregateForDate,
   computeAndSaveForDate,
   recomputeRange,
-  listSnapshots,
+  getDailyRange,
   parseTzOffsetMinutes,
   localCalendarDateUTC,
   getTodayLive,
@@ -158,7 +158,7 @@ router.get('/fee-status', requireStoreCapability('fees.view'), async (req, res) 
 //
 // Effective FB-call cost: ~3 cache lookups per /daily call. The shared
 // fb-account-data cache (5min/1h/6h tiered) absorbs nearly all of them.
-const RECENT_RECOMPUTE_DAYS = 3;
+// (RECENT_RECOMPUTE_DAYS and the merge itself live in daily-pl.service getDailyRange.)
 
 router.get('/daily', async (req, res) => {
   try {
@@ -168,97 +168,14 @@ router.get('/daily', async (req, res) => {
     const from = parseDate(req.query.from, new Date(to.getTime() - 30 * 86400000));
 
     // Convert the raw ISO timestamps into LOCAL-TZ calendar markers before
-    // doing any range/equality comparisons. Without this step a "yesterday"
-    // range in GMT+7 — whose UTC bounds straddle two UTC dates — leaks an
-    // extra calendar day into recentDays and into the today-inclusion
-    // check, so /daily returns one row too many and Dashboard double-counts.
-    // Snapshot rows are stored keyed by local-calendar marker too, so this
-    // is the right canonical form to compare against.
-    const fromCal = localCalendarDateUTC(from, tz);
-    const toCal = localCalendarDateUTC(to, tz);
-    const todayCal = localCalendarDateUTC(new Date(), tz);
-    const fromKey = fromCal.toISOString().slice(0, 10);
-    const toKey = toCal.toISOString().slice(0, 10);
-    const todayKey = todayCal.toISOString().slice(0, 10);
-
-    // Pass the canonical local-calendar bounds to listSnapshots so it
-    // doesn't include rows for adjacent UTC days that fall outside the
-    // user's local range.
-    const snapshots = await listSnapshots(userId, storeId, fromCal, toCal, tz);
-
-    // Build the set of recent days that need live re-aggregation (excluding
-    // today which is handled separately by getTodayLive).
-    const recentDays: Date[] = [];
-    for (let i = 1; i <= RECENT_RECOMPUTE_DAYS; i++) {
-      const d = new Date(todayCal.getTime() - i * 86_400_000);
-      const k = d.toISOString().slice(0, 10);
-      if (k >= fromKey && k <= toKey) recentDays.push(d);
-    }
-
-    // Re-aggregate each recent day in parallel (cache hits make this cheap).
-    const recentBreakdowns = await Promise.all(
-      recentDays.map(async d => ({
-        date: d,
-        breakdown: await aggregateForDate(userId, storeId, d, tz)
-      }))
+    // any range/equality comparison. Without this a "yesterday" range in
+    // GMT+7 — whose UTC bounds straddle two UTC dates — leaks an extra
+    // calendar day, so /daily returns one row too many and Dashboard
+    // double-counts. Snapshot rows are keyed by local-calendar marker too.
+    const { snapshots, today } = await getDailyRange(
+      userId, storeId, localCalendarDateUTC(from, tz), localCalendarDateUTC(to, tz), tz
     );
-
-    // Index DB snapshots by date string so we can replace selectively.
-    let merged = (snapshots as any[]).map(s => ({ ...s }));
-    const byDateKey = new Map<string, any>();
-    for (const s of merged) {
-      const k = s.date instanceof Date ? s.date.toISOString().slice(0, 10) : String(s.date).slice(0, 10);
-      byDateKey.set(k, s);
-    }
-
-    // Override frozen DailyPLSnapshot rows with live re-aggregation for
-    // the recent window. Either upsert-in-place if a row already existed,
-    // or push a fresh row if it didn't.
-    for (const { date, breakdown } of recentBreakdowns) {
-      const k = date.toISOString().slice(0, 10);
-      const existing = byDateKey.get(k);
-      const fresh = {
-        userId,
-        storeId,
-        date,
-        currency: 'USD',
-        isFinalized: existing?.isFinalized ?? false,
-        computedAt: new Date().toISOString(),
-        ...breakdown
-      };
-      if (existing) {
-        Object.assign(existing, fresh);
-      } else {
-        merged.push(fresh);
-        byDateKey.set(k, fresh);
-      }
-    }
-
-    // Today live (5min memoised) — special-cased separately so the response
-    // also surfaces the freshness metadata.
-    let liveToday: { breakdown: any; date: string; computedAt: string; ageSeconds: number } | null = null;
-    if (todayKey >= fromKey && todayKey <= toKey) {
-      liveToday = await getTodayLive(userId, storeId, tz);
-      const existingToday = byDateKey.get(liveToday.date);
-      const todayRow = {
-        userId,
-        storeId,
-        date: new Date(liveToday.date + 'T00:00:00Z'),
-        currency: 'USD',
-        isFinalized: false,
-        computedAt: liveToday.computedAt,
-        ...liveToday.breakdown
-      };
-      if (existingToday) Object.assign(existingToday, todayRow);
-      else merged.push(todayRow);
-    }
-
-    merged.sort((a: any, b: any) => {
-      const da = a.date instanceof Date ? a.date.getTime() : new Date(a.date).getTime();
-      const db = b.date instanceof Date ? b.date.getTime() : new Date(b.date).getTime();
-      return da - db;
-    });
-    res.json({ snapshots: merged, tzOffsetMinutes: tz, today: liveToday });
+    res.json({ snapshots, tzOffsetMinutes: tz, today });
   } catch (e: any) {
     res.status(500).json({ error: e?.message || 'Internal error' });
   }

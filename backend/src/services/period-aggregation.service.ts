@@ -28,7 +28,7 @@ const num = (v: Prisma.Decimal | number | null | undefined): number => {
 };
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-function bucketKey(kind: PeriodKind, date: Date): { key: string; start: Date; end: Date } {
+export function bucketKey(kind: PeriodKind, date: Date): { key: string; start: Date; end: Date } {
   const y = date.getUTCFullYear();
   const m = date.getUTCMonth();
   const d = date.getUTCDate();

@@ -16,6 +16,7 @@ export default defineConfig({
     alias: {
       '@': path.resolve(__dirname, './src'),
       '@contract/ads-launcher': path.resolve(__dirname, './backend/src/ads-launcher/contract.ts'),
+      '@contract/ecom-metrics': path.resolve(__dirname, './backend/src/lib/ecom-metrics.ts'),
     },
     dedupe: ['zod'],
   },

@@ -55,6 +55,34 @@ function normalizeDomain(d: string): string {
   return d.replace(/^https?:\/\//, '').replace(/\/$/, '').replace(/\/admin$/, '');
 }
 
+export type ResolvedStore = NonNullable<Request['resolved']>;
+
+/**
+ * Resolve one store for a user outside an HTTP request, by the same rules as
+ * the JWT branch of resolveStoreAny: owned or granted, data scoped to the
+ * OWNER, capabilities from role + grant (everything for owners and system
+ * admins). The MCP endpoint uses it — its caller is an API token, not a
+ * browser session. Null when the user cannot open that store.
+ */
+export async function resolveStoreForUser(
+  userId: string,
+  target: { storeId?: string; storeDomain?: string }
+): Promise<ResolvedStore | null> {
+  const access = target.storeDomain
+    ? await resolveStoreAccess(userId, { storeDomain: normalizeDomain(target.storeDomain) })
+    : await resolveStoreAccess(userId, { storeId: target.storeId });
+  if (!access) return null;
+  return {
+    userId: access.ownerId,
+    actorId: userId,
+    storeId: access.storeId,
+    storeDomain: access.storeDomain,
+    level: access.level,
+    ownerId: access.ownerId,
+    capabilities: await capabilitiesOf(userId, access.level, access.permissions)
+  };
+}
+
 function userIdFromAuthHeader(req: Request): string | null {
   // First check req.userId set by an upstream requireAuth middleware.
   if (req.userId) return req.userId;
