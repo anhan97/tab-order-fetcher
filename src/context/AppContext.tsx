@@ -8,6 +8,7 @@ import { CogsConfig } from '@/types/minimalCogs';
 import { FacebookAdAccount, FacebookCampaign, FacebookAdSet, FacebookAd } from '@/types/facebook';
 import { DatePreset } from "@/components/ui/date-range-picker";
 import { safeTimezone, isValidTimezone, DEFAULT_TZ, todayInTz, tzDayBoundsUtc } from '@/utils/dateUtils';
+import { quickRangeBounds, readRememberedQuickRange, rememberQuickRange, type QuickRange } from '@/lib/quick-ranges';
 import { useAuth } from '@/context/AuthContext';
 
 interface AppContextType {
@@ -50,6 +51,9 @@ interface AppContextType {
     setSelectedDatePreset: (preset: DatePreset) => void;
     dateRange: { from: Date; to: Date };
     setDateRange: (range: { from: Date; to: Date }) => void;
+    /** The dashboard's relative range (Today, 7d…), null for a custom one. Remembered per browser. */
+    quickRange: QuickRange | null;
+    setQuickRange: (range: QuickRange | null) => void;
 
     // Bumped every time campaign↔store mapping is saved. Dashboards put
     // it in their useEffect deps to auto-refetch fbAdSpend without F5.
@@ -66,7 +70,7 @@ export const AppContextProvider = ({ children }: { children: ReactNode }) => {
     // shopifyConfig from `shopify_store_url` / `shopify_access_token`, which
     // logout never cleared, so the next account on that browser opened the
     // dashboard on the previous merchant's store.
-    const { user, activeStore } = useAuth();
+    const { user, activeStore, canInStore } = useAuth();
     const [isShopifyConnected, setIsShopifyConnected] = useState(false);
     const [shopifyConfig, setShopifyConfig] = useState<{ storeUrl: string; accessToken: string } | null>(null);
 
@@ -122,21 +126,31 @@ export const AppContextProvider = ({ children }: { children: ReactNode }) => {
     // the STORE timezone (read from localStorage at boot), NOT the browser
     // tz, so a VN merchant viewing a US store sees the same calendar day
     // the store would. This keeps the dashboard, P&L and Shopify aligned.
-    const [selectedDatePreset, setSelectedDatePreset] = useState<DatePreset>("today");
+    //
+    // The dashboard's quick range (7d, 30d…) is remembered per browser, so
+    // someone who works off "last 7 days" doesn't land on a single day again.
+    const [quickRange, setQuickRangeState] = useState<QuickRange | null>(readRememberedQuickRange);
+    const setQuickRange = (q: QuickRange | null) => {
+        setQuickRangeState(q);
+        rememberQuickRange(q);
+    };
+    const [selectedDatePreset, setSelectedDatePreset] = useState<DatePreset>(() => (quickRange === 'today' ? 'today' : 'custom'));
     const [dateRange, setDateRange] = useState(() => {
         const tz = safeTimezone(localStorage.getItem('preferred_timezone'));
-        const today = todayInTz(tz);
-        return tzDayBoundsUtc(today, tz);
+        return quickRangeBounds(quickRange ?? 'today', tz);
     });
 
-    // When the user changes timezone, re-anchor the "today" range so KPIs
-    // refetch in the new tz. Only auto-shift if the picked preset is "today"
-    // — custom ranges they explicitly chose should be preserved.
+    // When the user changes timezone, re-anchor a relative range (the quick
+    // range, or "today" set from another page) so KPIs refetch in the new tz
+    // — custom ranges they explicitly chose are preserved.
     useEffect(() => {
-        if (selectedDatePreset !== 'today') return;
-        const today = todayInTz(timezone);
-        setDateRange(tzDayBoundsUtc(today, timezone));
-    }, [timezone, selectedDatePreset]);
+        if (quickRange) {
+            setDateRange(quickRangeBounds(quickRange, timezone));
+        } else if (selectedDatePreset === 'today') {
+            const today = todayInTz(timezone);
+            setDateRange(tzDayBoundsUtc(today, timezone));
+        }
+    }, [timezone, selectedDatePreset, quickRange]);
 
     // --- Effects ---
 
@@ -239,11 +253,23 @@ export const AppContextProvider = ({ children }: { children: ReactNode }) => {
     // it when activeStore resolves. Previously this probe only ran once at
     // mount and only for legacy-localStorage sessions, so JWT users lost
     // "connected" on every reload — the "connect again" loop.
+    //
+    // A member without "See Facebook" in the active store would only collect
+    // a 403: skip the probe, and drop what a previous store loaded. A signed-in
+    // session waits for its active store (and its grants) before asking;
+    // legacy header sessions have none and probe as before.
+    const canSeeFacebook = activeStore ? canInStore('facebook.view') : !auth.getToken();
     useEffect(() => {
         if (!shopifyConfig && !auth.getToken()) return;
+        if (!canSeeFacebook) {
+            setFacebookAccounts([]);
+            setSelectedAccount(null);
+            setIsFacebookConnected(false);
+            return;
+        }
         void refreshFacebookConnection();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [shopifyConfig]);
+    }, [shopifyConfig, canSeeFacebook]);
 
     // Load Facebook Data for Selected Account
     useEffect(() => {
@@ -266,9 +292,15 @@ export const AppContextProvider = ({ children }: { children: ReactNode }) => {
         }
     }, [selectedAccount, dateRange]);
 
-    // Load Orders
+    // Load Orders — not for a member without `read` (a 'creative'): the
+    // server answers 403 and there is nothing of theirs to show anyway.
+    const canReadOrders = !activeStore || canInStore('read');
     useEffect(() => {
         const loadOrders = async () => {
+            if (!canReadOrders) {
+                setOrders([]);
+                return;
+            }
             try {
                 // No env fallback: VITE_SHOPIFY_SHOP_DOMAIN / _ACCESS_TOKEN
                 // baked a single "default store" into the bundle that every
@@ -295,7 +327,7 @@ export const AppContextProvider = ({ children }: { children: ReactNode }) => {
             }
         };
         loadOrders();
-    }, [dateRange, shopifyConfig]);
+    }, [dateRange, shopifyConfig, canReadOrders]);
 
     // Save Timezone — coerce just in case some legacy code calls setTimezone
     // with an invalid value, so the persisted state stays self-healing.
@@ -490,6 +522,8 @@ export const AppContextProvider = ({ children }: { children: ReactNode }) => {
             setSelectedDatePreset,
             dateRange,
             setDateRange,
+            quickRange,
+            setQuickRange,
             mappingVersion,
             bumpMappingVersion,
         }}>

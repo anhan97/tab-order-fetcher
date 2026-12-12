@@ -8,6 +8,7 @@
  */
 import {
   LIMITS,
+  activeLifecycle,
   bidStrategyLabel,
   formatIssues,
   needsBidAmount,
@@ -21,9 +22,12 @@ import {
   type LaunchAdSpec,
   type LaunchAdsetSpec,
   type LaunchCampaignSpec,
+  type LaunchNewCustomers,
   type LaunchPresetConfig,
   type LaunchRequest,
   type LaunchTargeting,
+  type LauncherAudience,
+  type NamedRef,
   type OptimizationGoal
 } from '@contract/ads-launcher';
 import type { PoolItem } from './pool';
@@ -35,6 +39,7 @@ interface StructureShape {
   adsetsPerCampaign: Count;
   adsPerAdset: Count;
   repeatToFill?: boolean;
+  splitByAngle?: boolean;
 }
 
 const range = (n: number) => Array.from({ length: Math.max(0, n) }, (_, i) => i);
@@ -79,15 +84,49 @@ export const resolveStructure = (s: StructureShape, itemIds: string[]) => {
   return { grid, leftOut: ids.slice(slots) };
 };
 
+// ─── Split by angle ─────────────────────────────────────────────────────────
+
+export interface AngleGroup {
+  /** The angle as first typed; '' = items without one. */
+  label: string;
+  ids: string[];
+}
+
+const angleKey = (angle: string | null | undefined) => (angle ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+/** Items per angle, in pool order. "Dead corner" and "dead  corner " are one angle. */
+export function groupByAngle(items: PoolItem[]): AngleGroup[] {
+  const groups = new Map<string, AngleGroup>();
+  for (const item of items) {
+    const key = angleKey(item.angle);
+    const group = groups.get(key) ?? { label: (item.angle ?? '').trim().replace(/\s+/g, ' '), ids: [] };
+    group.ids.push(item.key);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
+/**
+ * One ad set per angle, with all that angle's items, in each of C campaigns —
+ * or, with C = n, one campaign per angle.
+ */
+const splitGrid = (campaigns: Count, groups: AngleGroup[]): string[][][] => {
+  if (groups.length === 0) return [];
+  if (campaigns === 'n') return groups.map((g) => [[...g.ids]]);
+  return range(campaigns).map(() => groups.map((g) => [...g.ids]));
+};
+
 // ─── Labels ─────────────────────────────────────────────────────────────────
 
-type StructureLike = Partial<Pick<StructureShape, 'campaigns' | 'adsetsPerCampaign' | 'adsPerAdset'>>;
+type StructureLike = Partial<Pick<StructureShape, 'campaigns' | 'adsetsPerCampaign' | 'adsPerAdset' | 'splitByAngle'>>;
 
-/** `1:n:1` for cards and badges. */
-export const structureLabel = (s: StructureLike) => `${s.campaigns}:${s.adsetsPerCampaign}:${s.adsPerAdset}`;
+/** `1:n:1` for cards and badges; `1:angle:all` when split by angle. */
+export const structureLabel = (s: StructureLike) =>
+  s.splitByAngle ? `${s.campaigns}:angle:all` : `${s.campaigns}:${s.adsetsPerCampaign}:${s.adsPerAdset}`;
 
 /** `{structure}` token: `1-n-1`. */
-export const structureToken = (s: StructureLike) => `${s.campaigns}-${s.adsetsPerCampaign}-${s.adsPerAdset}`;
+export const structureToken = (s: StructureLike) =>
+  s.splitByAngle ? `${s.campaigns}-angle-all` : `${s.campaigns}-${s.adsetsPerCampaign}-${s.adsPerAdset}`;
 
 export const genderLabel = (g: Audience['gender']) => (g === 'men' ? 'Men' : g === 'women' ? 'Women' : 'All genders');
 
@@ -172,6 +211,8 @@ export interface PlanInput {
   items: PoolItem[];
   /** Ad sets edited by hand: `"<campaignIndex>:<adsetIndex>"` → item keys. */
   overrides?: Record<string, string[]>;
+  /** Campaign names typed by hand, by campaign index; they win over the template. */
+  campaignNames?: Record<number, string>;
   product?: { title?: string | null; code?: string | null } | null;
   presetName?: string | null;
   now?: Date;
@@ -198,6 +239,9 @@ export interface PlannedAdset {
 export interface PlannedCampaign {
   index: number;
   name: string;
+  /** What the preset's template gives; `name` differs when it was typed by hand. */
+  templateName: string;
+  renamed: boolean;
   adsets: PlannedAdset[];
   adCount: number;
 }
@@ -228,9 +272,14 @@ export function planStructure(input: PlanInput): StructurePlan {
     adsetsPerCampaign: safeCount(config.structure?.adsetsPerCampaign),
     adsPerAdset: safeCount(config.structure?.adsPerAdset),
     repeatToFill: config.structure?.repeatToFill !== false,
+    splitByAngle: config.structure?.splitByAngle === true,
   };
   const repeat = s.repeatToFill !== false;
-  const { grid, leftOut } = resolveStructure(s, keys);
+  const split = s.splitByAngle === true;
+  const angleGroups = split ? groupByAngle(keys.map((k) => byKey.get(k)!)) : [];
+  const { grid, leftOut } = split ? { grid: splitGrid(s.campaigns, angleGroups), leftOut: [] as string[] } : resolveStructure(s, keys);
+  /** The angle a split ad set is for. */
+  const angleOf = (c: number, si: number) => (s.campaigns === 'n' ? angleGroups[c] : angleGroups[si])?.label ?? '';
 
   // Hand-edited ad sets are filled like automatic ones (§5.3 note).
   const cells = grid.map((adsets, c) =>
@@ -238,7 +287,7 @@ export function planStructure(input: PlanInput): StructurePlan {
       const chosen = unique(input.overrides?.[adsetKey(c, si)] ?? []).filter((k) => byKey.has(k));
       if (chosen.length === 0) return { ids, overridden: false };
       const A = s.adsPerAdset;
-      return { ids: typeof A === 'number' && repeat ? fillTo(chosen, A) : chosen, overridden: true };
+      return { ids: typeof A === 'number' && repeat && !split ? fillTo(chosen, A) : chosen, overridden: true };
     }),
   );
 
@@ -257,12 +306,17 @@ export function planStructure(input: PlanInput): StructurePlan {
     fillTemplate(campaignTemplate, {
       ...baseTokens,
       n: String(c + 1),
-      angle: angleToken(itemsOf(unique(adsets.flatMap((a) => a.ids)))),
+      angle: split && s.campaigns === 'n' ? angleOf(c, 0) : angleToken(itemsOf(unique(adsets.flatMap((a) => a.ids)))),
     }),
   );
-  const campaignNames = campaignTemplate.includes('{n}') ? rawCampaignNames : numberDuplicateNames(rawCampaignNames);
+  const templateNames = campaignTemplate.includes('{n}') ? rawCampaignNames : numberDuplicateNames(rawCampaignNames);
+  const typedName = (c: number) => (input.campaignNames?.[c] ?? '').replace(/\s+/g, ' ').trim().slice(0, LIMITS.nameLength);
+  const campaignNames = templateNames.map((name, c) => typedName(c) || name);
 
-  const adsetTemplate = config.adset?.nameTemplate ?? '';
+  // Split ad sets are told apart by their angle: name it even if the preset's
+  // template does not, or they would only differ by a number.
+  const rawAdsetTemplate = config.adset?.nameTemplate ?? '';
+  const adsetTemplate = split && !rawAdsetTemplate.includes('{angle}') ? `${rawAdsetTemplate} | {angle}` : rawAdsetTemplate;
   const campaigns: PlannedCampaign[] = cells.map((adsets, c) => {
     const campaignName = campaignNames[c];
     const audienceOf = (si: number) => (audiences.length ? audiences[si % audiences.length] : null);
@@ -275,7 +329,7 @@ export function planStructure(input: PlanInput): StructurePlan {
         country: audience?.countries.join(',') ?? '',
         age: audience ? `${audience.ageMin}-${audience.ageMax}` : '',
         gender: audience ? genderLabel(audience.gender) : '',
-        angle: angleToken(itemsOf(unique(a.ids))),
+        angle: split ? angleOf(c, si) : angleToken(itemsOf(unique(a.ids))),
       });
     });
     const adsetNames = adsetTemplate.includes('{n}') ? rawAdsetNames : numberDuplicateNames(rawAdsetNames);
@@ -293,12 +347,19 @@ export function planStructure(input: PlanInput): StructurePlan {
         overridden: a.overridden,
       };
     });
-    return { index: c, name: campaignName, adsets: planned, adCount: planned.reduce((n, a) => n + a.ads.length, 0) };
+    return {
+      index: c,
+      name: campaignName,
+      templateName: templateNames[c],
+      renamed: campaignName !== templateNames[c],
+      adsets: planned,
+      adCount: planned.reduce((n, a) => n + a.ads.length, 0),
+    };
   });
 
   const adsetCount = campaigns.reduce((n, c) => n + c.adsets.length, 0);
   const adCount = campaigns.reduce((n, c) => n + c.adCount, 0);
-  const fixed = [s.campaigns, s.adsetsPerCampaign, s.adsPerAdset].every((x) => x !== 'n');
+  const fixed = !split && [s.campaigns, s.adsetsPerCampaign, s.adsPerAdset].every((x) => x !== 'n');
   const slots = fixed ? (s.campaigns as number) * (s.adsetsPerCampaign as number) * (s.adsPerAdset as number) : null;
 
   const issues: string[] = [];
@@ -346,6 +407,11 @@ export interface LaunchSetup {
   adAccountId: string;
   pixelId: string;
   pageId: string;
+  /**
+   * Instagram account the ads run as: '' = the page's linked one (if any),
+   * IG_PAGE_ONLY = none (Instagram shows the Facebook page), else its id.
+   */
+  instagramUserId: string;
   storeId: string;
   landingUrl: string;
   displayLink: string;
@@ -356,11 +422,24 @@ export const EMPTY_SETUP: LaunchSetup = {
   adAccountId: '',
   pixelId: '',
   pageId: '',
+  instagramUserId: '',
   storeId: '',
   landingUrl: '',
   displayLink: '',
   urlTags: '',
 };
+
+/** Setup value for "no Instagram account: ads on Instagram show as the Facebook page". */
+export const IG_PAGE_ONLY = 'page';
+
+/** The instagram_user_id the launch sends: the one picked, else the page's linked one; null = the page. */
+export function effectiveInstagramUserId(
+  setup: Pick<LaunchSetup, 'instagramUserId'>,
+  page: { instagramUserId: string | null } | null | undefined
+): string | null {
+  if (setup.instagramUserId === IG_PAGE_ONLY) return null;
+  return setup.instagramUserId || page?.instagramUserId || null;
+}
 
 export type LaunchTarget =
   | { mode: 'new' }
@@ -387,7 +466,7 @@ const GOAL_LABELS: Record<OptimizationGoal, string> = {
 };
 export const optimizationGoalLabel = (g: OptimizationGoal) => GOAL_LABELS[g] ?? g;
 
-const createsNewAdsets = (target?: LaunchTarget) => !(target?.mode === 'existing' && target.adsetId);
+export const createsNewAdsets = (target?: LaunchTarget) => !(target?.mode === 'existing' && target.adsetId);
 
 export function setupIssues(
   setup: LaunchSetup,
@@ -476,6 +555,43 @@ export function targetIssues(
   return issues;
 }
 
+/**
+ * Custom / lookalike audiences belong to one ad account: a preset made in
+ * another account would make Meta reject the ad set. `accountAudiences` null
+ * = options not loaded (nothing to compare against yet).
+ */
+export function audienceRefIssues(
+  config: LaunchPresetConfig | null,
+  accountAudiences: LauncherAudience[] | null,
+  target?: LaunchTarget,
+): string[] {
+  if (!config || !accountAudiences || !createsNewAdsets(target)) return [];
+  const known = new Set(accountAudiences.map((a) => a.externalId));
+  const issues: string[] = [];
+  for (const a of config.adset?.audiences ?? []) {
+    for (const [refs, kind] of [
+      [a.customAudiences, 'custom audience'],
+      [a.excludedAudiences, 'excluded audience'],
+    ] as const) {
+      for (const ref of refs ?? []) {
+        if (!known.has(ref.id)) issues.push(`Audience '${a.label}': ${kind} '${ref.name || ref.id}' is not in this ad account`);
+      }
+    }
+  }
+  const lifecycle = config.adset?.lifecycle;
+  if (lifecycle?.strategy === 'new_customers') {
+    for (const [refs, kind] of [
+      [lifecycle.existingCustomers, 'customer list'],
+      [lifecycle.engagedAudiences, 'engaged audience'],
+    ] as const) {
+      for (const ref of refs ?? []) {
+        if (!known.has(ref.id)) issues.push(`Customer lifecycle: ${kind} '${ref.name || ref.id}' is not in this ad account`);
+      }
+    }
+  }
+  return unique(issues);
+}
+
 // ─── Requests (§7.3) ────────────────────────────────────────────────────────
 
 /** A request before the run loop stamps `requestId` / `launchId` on it (§12.3). */
@@ -497,6 +613,8 @@ export interface BuildInput {
   copy?: Record<string, CopyOverride>;
   /** ISO 8601 with offset; empty = start now. */
   startTime?: string | null;
+  /** The selected page's Instagram account; omitted = ads on Instagram use the Page. */
+  instagramUserId?: string | null;
 }
 
 const COPY_FIELDS = ['primaryText', 'headline', 'description'] as const;
@@ -514,14 +632,39 @@ export function adSpecFor(item: PoolItem, copy?: CopyOverride): LaunchAdSpec {
   return spec;
 }
 
+const refIds = (refs: NamedRef[] | undefined) => [...new Set((refs ?? []).map((r) => r.id).filter(Boolean))];
+
 export function targetingFor(audience: Audience | null, advantagePlacements: boolean): LaunchTargeting {
-  const a = audience ?? { countries: [], ageMin: 18, ageMax: 65, gender: 'all' as const };
+  const a: Audience = audience ?? { label: '', countries: [], ageMin: 18, ageMax: 65, gender: 'all' };
+  const include = refIds(a.customAudiences);
+  const exclude = refIds(a.excludedAudiences);
+  const interests = refIds(a.interests);
   return {
     countries: [...a.countries],
     ageMin: a.ageMin,
     ageMax: a.ageMax,
     genders: a.gender === 'men' ? [1] : a.gender === 'women' ? [2] : [],
     advantagePlacements,
+    // Empty lists are left out: the request only carries what was picked.
+    ...(include.length ? { customAudienceIds: include } : {}),
+    ...(exclude.length ? { excludedAudienceIds: exclude } : {}),
+    ...(interests.length ? { interestIds: interests } : {}),
+  };
+}
+
+/**
+ * "Acquire new customers" as the launch sends it, or null when the ad sets
+ * reach everyone (strategy off, or not a Sales campaign).
+ */
+export function newCustomersFor(config: LaunchPresetConfig, objective: string | null | undefined): LaunchNewCustomers | null {
+  const lifecycle = activeLifecycle(config.adset.lifecycle, objective);
+  if (!lifecycle) return null;
+  const existing = refIds(lifecycle.existingCustomers);
+  const engaged = refIds(lifecycle.engagedAudiences);
+  return {
+    ...(lifecycle.purchaseWindowDays ? { purchaseWindowDays: lifecycle.purchaseWindowDays } : {}),
+    ...(existing.length ? { existingCustomerIds: existing } : {}),
+    ...(engaged.length ? { engagedAudienceIds: engaged } : {}),
   };
 }
 
@@ -533,6 +676,8 @@ export function buildStructureRequests(input: BuildInput): LaunchRequestDraft[] 
   const pixelId = setup.pixelId.trim();
   const displayLink = setup.displayLink.trim();
   const startTime = input.startTime?.trim() || null;
+  const instagramUserId = input.instagramUserId?.trim() && NUMERIC_ID.test(input.instagramUserId.trim()) ? input.instagramUserId.trim() : null;
+  const newCustomers = newCustomersFor(config, existing ? existingCampaign?.objective : config.campaign.objective);
 
   const amounts = (s: BidStrategy | null) => ({
     ...(needsBidAmount(s) && config.campaign.bidAmount ? { bidAmount: config.campaign.bidAmount } : {}),
@@ -570,6 +715,7 @@ export function buildStructureRequests(input: BuildInput): LaunchRequestDraft[] 
             conversionEvent: config.adset.conversionEvent,
             ...(pixelId ? { pixelId } : {}),
             targeting: targetingFor(pa.audience, config.adset.advantagePlacements),
+            ...(newCustomers ? { newCustomers } : {}),
             status: config.status,
             ...(startTime ? { startTime } : {}),
             ads: adsOf(pa.ads),
@@ -579,6 +725,7 @@ export function buildStructureRequests(input: BuildInput): LaunchRequestDraft[] 
     return {
       adAccountId: setup.adAccountId.trim(),
       pageId: setup.pageId.trim(),
+      ...(instagramUserId ? { instagramUserId } : {}),
       ...(pixelId ? { pixelId } : {}),
       campaign,
       adsets,

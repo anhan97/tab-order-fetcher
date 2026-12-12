@@ -231,7 +231,8 @@ describe('Ads Launcher routes', { timeout: 60_000 }, () => {
     expect(notJpeg.status).toBe(400);
     const viewerUpload = await call('/api/creatives', 'POST', viewerId, uploadForm('Nope'));
     expect(viewerUpload.status).toBe(403);
-    expect((await call('/api/creatives', 'GET', viewerId)).status).toBe(200);
+    // A store viewer has no creatives permission at all (store-permissions.integration covers the grants).
+    expect((await call('/api/creatives', 'GET', viewerId)).status).toBe(403);
 
     const edited = await call(`/api/creatives/${created[2]}`, 'PUT', ownerId, { angle: 'Gift box', headline: 'New head' });
     expect(edited.json.data).toMatchObject({ angle: 'Gift box', headline: 'New head' });
@@ -250,17 +251,37 @@ describe('Ads Launcher routes', { timeout: 60_000 }, () => {
     const accounts = await call('/api/ads-launcher/accounts', 'GET', ownerId);
     expect(accounts.json.data.items.find((a: any) => a.isDemo)).toMatchObject({ id: DEMO });
     const options = await call(`/api/ads-launcher/options?adAccountId=${DEMO}`, 'GET', ownerId);
-    expect(options.json.data).toMatchObject({ adAccount: { isDemo: true }, pages: [{ externalId: PAGE }], pixels: [{ externalId: PIXEL }] });
+    expect(options.json.data).toMatchObject({ adAccount: { isDemo: true }, pixels: [{ externalId: PIXEL }] });
+    // The whole business, not only the page linked to the ad account.
+    expect(options.json.data.pages.length).toBeGreaterThan(1);
+    expect(options.json.data.pages[0]).toMatchObject({ externalId: PAGE, linked: true, instagramUserId: expect.any(String) });
+    expect(options.json.data.audiences.length).toBeGreaterThan(0);
+    const interests = await call(`/api/ads-launcher/interests?adAccountId=${DEMO}&q=hair`, 'GET', ownerId);
+    expect(interests.json.data.items[0]).toMatchObject({ name: expect.stringMatching(/hair/i) });
 
     const body = launchBody([{ creativeId: created[0] }, { creativeId: created[0] }, { creativeId: created[1] }]);
     const r = await call('/api/ads-launcher/launch', 'POST', ownerId, body);
     expect(r.status).toBe(201);
     expect(r.json.data.summary).toEqual({ adsCreated: 3, adsFailed: 0, adsetsCreated: 1, campaignCreated: true });
+
+    // Past launches feed the page / pixel suggestions and wrong-pick warnings.
+    const usage = await call(`/api/ads-launcher/usage?adAccountId=${DEMO}&productId=${PRODUCT_ID}`, 'GET', ownerId);
+    expect(usage.status).toBe(200);
+    expect(usage.json.data.pages).toEqual([expect.objectContaining({ id: PAGE, productAds: 3, storeAds: 3, otherStoreAds: 0 })]);
+    expect(usage.json.data.pixels).toEqual([expect.objectContaining({ id: PIXEL, productAds: 3, storeAds: 3 })]);
+    const elsewhere = await call(`/api/ads-launcher/usage?adAccountId=${DEMO}&productId=${PRODUCT_ID}`, 'GET', strangerId, undefined, OTHER_DOMAIN);
+    expect(elsewhere.json.data).toEqual({ pages: [], pixels: [] });
+    expect((await call(`/api/ads-launcher/usage?adAccountId=${DEMO}`, 'GET', viewerId)).status).toBe(403);
+    expect((await call('/api/ads-launcher/usage', 'GET', ownerId)).status).toBe(400);
     expect(r.json.data.adsets[0].ads.map((a: any) => a.name.slice(-3))).toEqual([' #1', ' #2', expect.any(String)]);
 
     const ads = await db!.metaAd.findMany({ where: { ownerId, creativeId: created[0] } });
     expect(ads).toHaveLength(2);
     expect(ads[0].postId).toMatch(/^\d+_\d+$/);
+
+    const history = await call('/api/ads-launcher/history', 'GET', ownerId);
+    expect(history.json.data.items[0]).toMatchObject({ name: `IT ${suffix}`, isDemo: true, adsets: 1, ads: 3, launchedBy: 'Triết' });
+    expect((await call('/api/ads-launcher/history', 'GET', viewerId)).status).toBe(403);
 
     const replay = await call('/api/ads-launcher/launch', 'POST', ownerId, body);
     expect(replay.status).toBe(201);

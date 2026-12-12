@@ -5,13 +5,15 @@
  *
  * Ad account ids are passed as digits; adapters add `act_` themselves.
  */
-import type { BidStrategy, ExistingCampaign } from './contract';
+import type { BidStrategy, ExistingCampaign, InterestOption, LauncherAudience, LauncherInstagramAccount, LauncherPage } from './contract';
 import type { MetaFields } from './meta-params';
 
 /** One element of a Graph batch: exactly one of id / error is set. */
 export interface BatchResult {
   id?: string;
   error?: string;
+  /** Meta says retrying may work ("Something went wrong. Please try again later"). */
+  transient?: boolean;
 }
 
 export interface RemoteCampaign {
@@ -42,7 +44,8 @@ export interface MetaAdsWriter {
   uploadImage(adAccountId: string, input: { bytes: Buffer; name: string }): Promise<{ hash: string }>;
   /** fileUrl when the file is publicly reachable over HTTPS, else raw bytes. */
   uploadVideo(adAccountId: string, input: { name: string; fileUrl?: string; bytes?: Buffer }): Promise<{ id: string }>;
-  getVideoStatus(videoId: string): Promise<{ status: 'ready' | 'processing' | 'error'; detail?: string }>;
+  /** Processing state of several videos in ONE call (GET /?ids=…), so polling costs one call per round. */
+  getVideoStatuses(videoIds: string[]): Promise<Map<string, VideoStatus>>;
   /** Meta's own preferred thumbnail, used when a video has no poster of ours. */
   getVideoThumbnailUrl(videoId: string): Promise<string | null>;
 
@@ -59,9 +62,23 @@ export interface MetaAdsWriter {
 
   // Options for the wizard (§7.1)
   getAdAccount(adAccountId: string): Promise<{ id: string; name: string; currency: string | null; accountStatus: number | null }>;
-  listPages(adAccountId: string): Promise<Array<{ externalId: string; name: string; pictureUrl: string | null }>>;
+  /**
+   * Every page this connection can advertise with: pages linked to the ad
+   * account first, then the user's own pages and the ad account business's
+   * owned + client pages — and every Instagram account the ads can run as
+   * (connected to the ad account, or linked to one of those pages).
+   * `warnings` = sources that failed (non-fatal).
+   */
+  listPages(adAccountId: string): Promise<{ pages: LauncherPage[]; instagramAccounts: LauncherInstagramAccount[]; warnings: string[] }>;
   listPixels(adAccountId: string): Promise<Array<{ externalId: string; name: string }>>;
   listCampaigns(adAccountId: string): Promise<ExistingCampaign[]>;
+  listCustomAudiences(adAccountId: string): Promise<LauncherAudience[]>;
+  searchInterests(query: string): Promise<InterestOption[]>;
+}
+
+export interface VideoStatus {
+  status: 'ready' | 'processing' | 'error';
+  detail?: string;
 }
 
 /** A Graph error we can show to the user as-is. */

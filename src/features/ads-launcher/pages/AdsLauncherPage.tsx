@@ -39,7 +39,7 @@ import { STEP, WIZARD_STEPS, initialWizardState, memoryOf, wizardReducer } from 
 
 const STEP_HINTS = ['Pixel, page, landing page', 'Pick creatives or posts', 'Preset, campaigns, ad sets', 'Check and launch'];
 const STEPS = WIZARD_STEPS.map((label, i) => ({ label, hint: STEP_HINTS[i] }));
-const LAUNCHER_PARAMS = ['creatives', 'posts', 'preset', 'account'];
+const LAUNCHER_PARAMS = ['creatives', 'posts', 'preset', 'account', 'page', 'pixel', 'instagram'];
 
 function Notice({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -61,8 +61,8 @@ export function AdsLauncherPage() {
     );
   }
   if (!activeStore) return <Notice title="Pick a store first">The launcher works on the active store: choose one in the sidebar.</Notice>;
-  if (!canInStore('manage')) {
-    return <Notice title="You cannot launch ads in this store">Launching needs manage access to the active store. Ask its owner, or switch store in the sidebar.</Notice>;
+  if (!canInStore('ads.launch')) {
+    return <Notice title="You cannot launch ads in this store">Launching needs the "Launch ads" permission in the active store. Ask an admin, or switch store in the sidebar.</Notice>;
   }
   // A new store (or user) starts a fresh wizard: pools and options are store-scoped.
   return <AdsLauncherWizard key={`${user.id}:${activeStore.storeDomain}`} userId={user.id} />;
@@ -81,10 +81,15 @@ function AdsLauncherWizard({ userId }: { userId: string }) {
   const [state, dispatch] = useReducer(wizardReducer, undefined, () => {
     const memory = readSetupMemory(userId);
     const adAccountId = deep.accountId ?? memory.adAccountId ?? '';
-    return initialWizardState(
+    const base = initialWizardState(
       { ...memory, adAccountId, presetId: deep.presetId ?? memory.presetId },
-      { step: deepCount > 0 && adAccountId ? STEP.structure : STEP.setup }
+      // A link without a page opens on Setup: the page is picked for every launch.
+      { step: deepCount > 0 && adAccountId && deep.pageId ? STEP.structure : STEP.setup }
     );
+    return {
+      ...base,
+      setup: { ...base.setup, pageId: deep.pageId ?? '', pixelId: deep.pixelId ?? '', instagramUserId: deep.instagramUserId ?? '' }
+    };
   });
 
   useEffect(() => {
@@ -208,6 +213,7 @@ function AdsLauncherWizard({ userId }: { userId: string }) {
               loading={model.accountsLoading}
               disabled={locked}
               className="w-full"
+              align="end"
             />
           </div>
         </div>
@@ -236,8 +242,12 @@ function AdsLauncherWizard({ userId }: { userId: string }) {
             productsLoading={model.productsLoading}
             onProduct={handlers.onProduct}
             options={model.options}
+            usage={model.usage}
+            identity={model.identity}
             optionsLoading={model.optionsLoading}
             optionsError={model.optionsError}
+            onReloadOptions={model.reloadOptions}
+            optionsReloading={model.optionsReloading}
             pixelRequired={pixelRequired}
             groups={model.landingGroups}
             landingLoading={model.landingLoading}
@@ -306,6 +316,8 @@ function AdsLauncherWizard({ userId }: { userId: string }) {
             plan={model.plan}
             pool={pool}
             onOverride={(key, itemKeys) => dispatch({ type: 'override', key, itemKeys })}
+            onRenameCampaign={(index, name) => dispatch({ type: 'campaignName', index, name })}
+            audiences={model.options ? model.options.audiences ?? [] : null}
             issues={structureIssues}
             disabled={locked}
           />
@@ -325,6 +337,7 @@ function AdsLauncherWizard({ userId }: { userId: string }) {
                     target: state.target,
                     existingCampaign: model.existingCampaign,
                     currency: model.currency,
+                    warnings: model.identity.warnings,
                     onEdit: go
                   }
                 : null
@@ -343,6 +356,7 @@ function AdsLauncherWizard({ userId }: { userId: string }) {
             status={config?.status ?? 'PAUSED'}
             onStatus={active.requestStatus}
             issues={model.issues.all}
+            onRetryFailed={runner.canRetry ? () => void runner.retryFailed() : undefined}
             run={run}
             adAccountId={setup.adAccountId}
             locked={locked}

@@ -80,6 +80,35 @@ describe('wizardReducer', () => {
     expect(initialWizardState().setup.urlTags).toBe(DEFAULT_URL_TAGS);
   });
 
+  it("another page goes back to that page's Instagram account", () => {
+    let s = wizardReducer(s0, { type: 'setup', patch: { pageId: '1' } });
+    s = wizardReducer(s, { type: 'setup', patch: { instagramUserId: '178' } });
+    expect(wizardReducer(s, { type: 'setup', patch: { pixelId: '9' } }).setup.instagramUserId).toBe('178');
+    expect(wizardReducer(s, { type: 'setup', patch: { pageId: '1' } }).setup.instagramUserId).toBe('178');
+    expect(wizardReducer(s, { type: 'setup', patch: { pageId: '2' } }).setup.instagramUserId).toBe('');
+    expect(wizardReducer(s, { type: 'setup', patch: { pageId: '2', instagramUserId: '179' } }).setup.instagramUserId).toBe('179');
+  });
+
+  it('page and pixel are never remembered; another ad account clears them', () => {
+    let s = wizardReducer(s0, { type: 'setup', patch: { pageId: '7', pixelId: '8', instagramUserId: '9' } });
+    expect(memoryOf(s)).not.toHaveProperty('pageId');
+    expect(memoryOf(s)).not.toHaveProperty('pixelId');
+    s = wizardReducer(s, { type: 'identityAck', key: 'page:7' });
+    s = wizardReducer(s, { type: 'account', adAccountId: '2' });
+    expect(s.setup).toMatchObject({ adAccountId: '2', pageId: '', pixelId: '', instagramUserId: '' });
+    expect(s.identityAck).toBe('');
+  });
+
+  it('with split by angle, a pool change drops hand edits: ad sets may have shifted', () => {
+    const c = config();
+    c.structure = { ...c.structure, splitByAngle: true };
+    let s = wizardReducer(s0, { type: 'preset', presetId: 'p', config: c });
+    s = wizardReducer(s, { type: 'pool/add', items: [creativeToPoolItem(creativeDto('a'))] });
+    s = wizardReducer(s, { type: 'override', key: '0:0', itemKeys: ['a'] });
+    s = wizardReducer(s, { type: 'pool/add', items: [creativeToPoolItem(creativeDto('b'))] });
+    expect(s.overrides).toEqual({});
+  });
+
   it('toggles pool items in selection order and prunes overrides', () => {
     const a = creativeToPoolItem(creativeDto('a'));
     const b = creativeToPoolItem(creativeDto('b'));
@@ -121,8 +150,10 @@ describe('wizardReducer', () => {
     expect(s.setup.adAccountId).toBe('2');
   });
 
-  it('"Launch more" keeps setup and preset, starts a new pool', () => {
+  it('"Launch more" keeps the account and preset, starts a new pool, and asks for page and pixel again', () => {
     let s = wizardReducer(s0, { type: 'preset', presetId: 'p', config: config() });
+    s = wizardReducer(s, { type: 'setup', patch: { pageId: '7', pixelId: '8', instagramUserId: '9' } });
+    s = wizardReducer(s, { type: 'identityAck', key: 'page:7' });
     s = wizardReducer(s, { type: 'pool/add', items: [creativeToPoolItem(creativeDto('a'))] });
     s = wizardReducer(s, { type: 'copy', creativeId: 'a', patch: { headline: 'New' } });
     s = wizardReducer(s, { type: 'launchMore' });
@@ -130,11 +161,13 @@ describe('wizardReducer', () => {
     expect(s.copy).toEqual({});
     expect(s.setup.adAccountId).toBe('1');
     expect(s.config).not.toBeNull();
-    expect(s.step).toBe(1);
+    expect(s.setup).toMatchObject({ pageId: '', pixelId: '', instagramUserId: '' });
+    expect(s.identityAck).toBe('');
+    expect(s.step).toBe(0);
   });
 
   it('remembers only the setup fields', () => {
-    expect(Object.keys(memoryOf(s0)).sort()).toEqual(['adAccountId', 'displayLink', 'pageId', 'pixelId', 'presetId', 'storeId', 'urlTags']);
+    expect(Object.keys(memoryOf(s0)).sort()).toEqual(['adAccountId', 'displayLink', 'presetId', 'storeId', 'urlTags']);
   });
 });
 

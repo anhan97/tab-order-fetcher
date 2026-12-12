@@ -7,8 +7,11 @@
  */
 import { apiFetch, ApiError } from '@/utils/apiClient';
 import type {
+  LauncherUsage,
   CreativeDto,
+  InterestOption,
   LandingStore,
+  LaunchHistoryPage,
   LaunchPreset,
   LaunchPresetInput,
   LaunchRequest,
@@ -57,7 +60,9 @@ const json = (method: string, body: unknown): RequestInit => ({ method, body: JS
 
 export const launcherApi = {
   accounts: () => call<{ items: LauncherAdAccount[] }>('/api/ads-launcher/accounts'),
-  options: (adAccountId: string) => call<LauncherOptions>(`/api/ads-launcher/options${qs({ adAccountId })}`),
+  /** `refresh` skips the server's options cache (pages/pixels/audiences 10 min, campaigns 2 min). */
+  options: (adAccountId: string, refresh = false) =>
+    call<LauncherOptions>(`/api/ads-launcher/options${qs({ adAccountId, refresh: refresh ? 1 : undefined })}`),
   landing: (productId: string) => call<{ items: LandingStore[] }>(`/api/ads-launcher/landing${qs({ productId })}`),
   /** One request = one campaign (§7.3). */
   launch: (request: LaunchRequest) => call<LaunchResult>('/api/ads-launcher/launch', json('POST', request)),
@@ -67,7 +72,16 @@ export const launcherApi = {
     sort?: 'spend' | 'purchases' | 'roas' | 'recent'; postIds?: string[]; page?: number; pageSize?: number;
   }) => call<PostsPage>(`/api/ads-launcher/posts${qs({ ...params, postIds: params.postIds?.join(',') })}`),
   refreshPosts: (body: { adAccountId?: string; productId?: string; creativeId?: string }) =>
-    call<RefreshPostsResult>('/api/ads-launcher/posts/refresh', json('POST', body))
+    call<RefreshPostsResult>('/api/ads-launcher/posts/refresh', json('POST', body)),
+  /** Detailed-targeting interests (q ≥ 2 characters). */
+  interests: (adAccountId: string, q: string) =>
+    call<{ items: InterestOption[] }>(`/api/ads-launcher/interests${qs({ adAccountId, q })}`),
+  /** Pages and pixels past launches used, for suggestions and wrong-pick warnings. */
+  usage: (adAccountId: string, productId?: string | null) =>
+    call<LauncherUsage>(`/api/ads-launcher/usage${qs({ adAccountId, productId: productId ?? undefined })}`),
+  /** Campaigns the launcher created in the active store, newest first. */
+  history: (params: { page?: number; pageSize?: number }) =>
+    call<LaunchHistoryPage>(`/api/ads-launcher/history${qs(params)}`)
 };
 
 // ─── Presets ────────────────────────────────────────────────────────────────

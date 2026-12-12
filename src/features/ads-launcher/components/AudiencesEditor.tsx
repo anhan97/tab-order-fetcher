@@ -6,7 +6,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { LIMITS, type Audience, type Gender } from '@contract/ads-launcher';
-import { CountriesInput, IntInput } from './form-inputs';
+import { CountryPicker } from './CountryPicker';
+import { IntInput } from './form-inputs';
 
 const NEW_AUDIENCE: Audience = { label: 'Broad', countries: ['US'], ageMin: 18, ageMax: 65, gender: 'all' };
 
@@ -15,14 +16,10 @@ export function AudiencesEditor({ audiences, onChange, disabled }: { audiences: 
   return (
     <div className="space-y-2">
       {audiences.map((a, i) => (
-        <div key={i} className="grid grid-cols-2 gap-2 rounded-lg border border-slate-200 bg-slate-50/60 p-2.5 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1.2fr)_4rem_4rem_minmax(0,1fr)_auto]">
+        <div key={i} className="grid grid-cols-2 gap-2 rounded-lg border border-slate-200 bg-slate-50/60 p-2.5 sm:grid-cols-[minmax(0,1fr)_4rem_4rem_minmax(0,6.5rem)_auto]">
           <div className="col-span-2 space-y-1 sm:col-span-1">
             <p className="text-[10px] font-medium uppercase tracking-wide text-slate-500">Audience {i + 1}</p>
             <Input value={a.label} onChange={e => update(i, { label: e.target.value })} placeholder="Name" className="h-9" disabled={disabled} maxLength={80} aria-label={`Audience ${i + 1} name`} />
-          </div>
-          <div className="col-span-2 space-y-1 sm:col-span-1">
-            <p className="text-[10px] font-medium uppercase tracking-wide text-slate-500">Countries</p>
-            <CountriesInput value={a.countries} onChange={countries => update(i, { countries })} disabled={disabled} />
           </div>
           <div className="space-y-1">
             <p className="text-[10px] font-medium uppercase tracking-wide text-slate-500">Min age</p>
@@ -55,6 +52,11 @@ export function AudiencesEditor({ audiences, onChange, disabled }: { audiences: 
             >
               <Trash2 />
             </Button>
+          </div>
+          {/* Its own row: a list of countries needs the width. */}
+          <div className="col-span-2 space-y-1 sm:col-span-5">
+            <p className="text-[10px] font-medium uppercase tracking-wide text-slate-500">Countries</p>
+            <CountryPicker value={a.countries} onChange={countries => update(i, { countries })} disabled={disabled} ariaLabel={`Audience ${i + 1} countries`} />
           </div>
         </div>
       ))}

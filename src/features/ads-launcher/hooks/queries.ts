@@ -17,8 +17,13 @@ export const launcherKeys = {
   options: (store: string, adAccountId: string) => [...launcherKeys.all, store, 'options', adAccountId] as const,
   landing: (store: string, productId: string) => [...launcherKeys.all, store, 'landing', productId] as const,
   posts: (store: string) => [...launcherKeys.all, store, 'posts'] as const,
-  postList: (store: string, params: object) => [...launcherKeys.posts(store), params] as const
+  postList: (store: string, params: object) => [...launcherKeys.posts(store), params] as const,
+  interests: (store: string, adAccountId: string, q: string) => [...launcherKeys.all, store, 'interests', adAccountId, q] as const,
+  usage: (store: string, adAccountId: string, productId: string) => [...launcherKeys.all, store, 'usage', adAccountId, productId] as const,
+  history: (store: string, params: object) => [...launcherKeys.all, store, 'history', params] as const
 };
+
+export const INTEREST_MIN_QUERY = 2;
 
 export const presetKeys = {
   all: ['launch-presets'] as const,
@@ -43,9 +48,10 @@ export function useStoreKey(): string {
 
 // ─── Launcher ───────────────────────────────────────────────────────────────
 
-export function useLauncherAccounts() {
+/** Off for callers without ads.launch: the endpoint would only answer 403. */
+export function useLauncherAccounts(enabled = true) {
   const store = useStoreKey();
-  return useQuery({ queryKey: launcherKeys.accounts(store), queryFn: () => launcherApi.accounts().then(r => r.items), staleTime: 60_000 });
+  return useQuery({ queryKey: launcherKeys.accounts(store), queryFn: () => launcherApi.accounts().then(r => r.items), staleTime: 60_000, enabled });
 }
 
 export function useLauncherOptions(adAccountId: string | null | undefined) {
@@ -54,8 +60,38 @@ export function useLauncherOptions(adAccountId: string | null | undefined) {
     queryKey: launcherKeys.options(store, adAccountId ?? ''),
     queryFn: () => launcherApi.options(adAccountId!),
     enabled: !!adAccountId,
+    // Each load costs Meta ~8-10 calls against the ad account's rate limit:
+    // keep it, don't refetch on window focus, never auto-retry a rate limit
+    // (502) or a permission error (403). "Reload" asks for fresh data.
+    staleTime: 10 * 60_000,
+    gcTime: 30 * 60_000,
+    refetchOnWindowFocus: false,
+    retry: (count, err) => count < 1 && ![403, 502].includes((err as { status?: number })?.status ?? 0)
+  });
+}
+
+/**
+ * Pages and pixels past launches used. Only a hint: when it fails the launcher
+ * still works, with no suggestions and no warnings.
+ */
+export function useLauncherUsage(adAccountId: string | null | undefined, productId: string | null | undefined) {
+  const store = useStoreKey();
+  return useQuery({
+    queryKey: launcherKeys.usage(store, adAccountId ?? '', productId ?? ''),
+    queryFn: () => launcherApi.usage(adAccountId!, productId),
+    enabled: !!adAccountId,
     staleTime: 60_000,
-    retry: 1
+    retry: false
+  });
+}
+
+/** Fetch options bypassing the server cache (after linking a page in Meta, etc.). */
+export function useReloadOptions(adAccountId: string | null | undefined) {
+  const qc = useQueryClient();
+  const store = useStoreKey();
+  return useMutation({
+    mutationFn: () => launcherApi.options(adAccountId!, true),
+    onSuccess: data => qc.setQueryData(launcherKeys.options(store, adAccountId ?? ''), data)
   });
 }
 
@@ -72,6 +108,30 @@ export function useLanding(productId: string | null | undefined) {
 export function usePosts(params: Parameters<typeof launcherApi.posts>[0], enabled = true) {
   const store = useStoreKey();
   return useQuery({ queryKey: launcherKeys.postList(store, params), queryFn: () => launcherApi.posts(params), enabled, placeholderData: prev => prev });
+}
+
+/** Interest search; give it an already-debounced query. */
+export function useInterestSearch(adAccountId: string | null | undefined, q: string) {
+  const store = useStoreKey();
+  const query = q.trim();
+  return useQuery({
+    queryKey: launcherKeys.interests(store, adAccountId ?? '', query.toLowerCase()),
+    queryFn: () => launcherApi.interests(adAccountId!, query).then(r => r.items),
+    enabled: !!adAccountId && query.length >= INTEREST_MIN_QUERY,
+    staleTime: 10 * 60_000,
+    placeholderData: prev => prev,
+    retry: 1
+  });
+}
+
+export function useLaunchHistory(params: { page: number; pageSize: number }, enabled = true) {
+  const store = useStoreKey();
+  return useQuery({
+    queryKey: launcherKeys.history(store, params),
+    queryFn: () => launcherApi.history(params),
+    enabled,
+    placeholderData: prev => prev
+  });
 }
 
 export function useRefreshPosts() {

@@ -29,7 +29,8 @@ import { IssuesList } from './IssuesList';
 import { LaunchResults } from './LaunchResults';
 import { PoolThumb } from './PoolThumb';
 import { StructureDiagram } from './StructureDiagram';
-import { AdAccountSelect, Field, LandingSelect, PageField, PixelField } from './setup-fields';
+import { AdAccountSelect, Field, IdentityGuard, InstagramField, LandingSelect, PageField, PixelField } from './setup-fields';
+import { SplitByAngleSwitch } from './StructureFields';
 
 export interface QuickLaunchDialogProps {
   open: boolean;
@@ -53,7 +54,8 @@ export function QuickLaunchDialog(props: QuickLaunchDialogProps) {
       <DialogContent
         className="flex max-h-[92vh] w-[calc(100vw-1.5rem)] max-w-3xl flex-col gap-0 overflow-hidden p-0"
         onInteractOutside={e => busy && e.preventDefault()}
-        onEscapeKeyDown={e => busy && e.preventDefault()}
+        // Esc in the campaign-name box cancels the rename, not the whole dialog.
+        onEscapeKeyDown={e => (busy || e.target instanceof HTMLTextAreaElement) && e.preventDefault()}
       >
         {props.open && <QuickLaunchBody {...props} onBusy={setBusy} onClose={close} />}
       </DialogContent>
@@ -116,7 +118,11 @@ function QuickLaunchBody({
         creativeIds: pool.filter(i => i.kind === 'creative').map(i => i.creativeId!),
         postIds: pool.filter(i => i.kind === 'post').map(i => i.postId!),
         presetId: state.presetId,
-        accountId: setup.adAccountId || null
+        accountId: setup.adAccountId || null,
+        // Picked just now: carried over, since nothing else remembers them.
+        pageId: setup.pageId || null,
+        pixelId: setup.pixelId || null,
+        instagramUserId: setup.instagramUserId || null
       })
     );
     onClose();
@@ -145,7 +151,7 @@ function QuickLaunchBody({
       </DialogHeader>
 
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6">
-        <LaunchResults run={run} adAccountId={setup.adAccountId} compact />
+        <LaunchResults run={run} adAccountId={setup.adAccountId} compact onRetryFailed={runner.canRetry ? () => void runner.retryFailed() : undefined} />
 
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Preset" className="sm:col-span-2" hint={config ? `${structureLabel(config.structure)} · ${budgetSummary(config, model.currency)} · ${config.status === 'ACTIVE' ? 'Active' : 'Paused'}` : undefined}>
@@ -178,13 +184,32 @@ function QuickLaunchBody({
           </Field>
 
           <Field label={<>Ad account<span className="text-rose-500"> *</span></>} className="sm:col-span-2">
-            <AdAccountSelect accounts={model.accounts} value={setup.adAccountId} onChange={handlers.onAccount} loading={model.accountsLoading} disabled={locked} />
+            <AdAccountSelect accounts={model.accounts} value={setup.adAccountId} onChange={handlers.onAccount} loading={model.accountsLoading} disabled={locked} modal />
           </Field>
           {model.accountsError && <p className="text-xs text-rose-600 sm:col-span-2">Could not load ad accounts: {model.accountsError}</p>}
           {model.optionsError && <p className="text-xs text-rose-600 sm:col-span-2">Could not load this ad account: {model.optionsError}</p>}
+          {setup.adAccountId && (
+            <button
+              type="button"
+              className="justify-self-start text-[11px] font-medium text-teal-700 hover:underline disabled:text-slate-400 sm:col-span-2"
+              onClick={model.reloadOptions}
+              disabled={locked || model.optionsReloading || model.optionsLoading}
+            >
+              {model.optionsReloading ? 'Reloading pages, Instagram & pixels…' : 'Reload pages, Instagram & pixels'}
+            </button>
+          )}
 
-          <PixelField options={model.options} value={setup.pixelId} onChange={pixelId => handlers.onSetup({ pixelId })} required={pixelRequired} loading={model.optionsLoading} disabled={locked} />
-          <PageField options={model.options} value={setup.pageId} onChange={pageId => handlers.onSetup({ pageId })} loading={model.optionsLoading} disabled={locked} />
+          <PixelField options={model.options} value={setup.pixelId} onChange={pixelId => handlers.onSetup({ pixelId })} required={pixelRequired} loading={model.optionsLoading} disabled={locked} usage={model.usage?.pixels} />
+          <PageField options={model.options} value={setup.pageId} onChange={pageId => handlers.onSetup({ pageId })} loading={model.optionsLoading} disabled={locked} modal usage={model.usage?.pages} />
+          <InstagramField
+            options={model.options}
+            pageId={setup.pageId}
+            value={setup.instagramUserId}
+            onChange={instagramUserId => handlers.onSetup({ instagramUserId })}
+            loading={model.optionsLoading}
+            disabled={locked}
+          />
+          <IdentityGuard {...model.identity} disabled={locked} className="sm:col-span-2" />
 
           {!postsOnly && (
             <Field
@@ -211,8 +236,26 @@ function QuickLaunchBody({
           )}
         </div>
 
+        {config && (
+          <SplitByAngleSwitch
+            id="ql-split-angle"
+            structure={config.structure}
+            onChange={structure => dispatch({ type: 'config', config: { ...config, structure } })}
+            pool={pool}
+            disabled={locked}
+          />
+        )}
         {config && model.plan && (
-          <StructureDiagram plan={model.plan} config={config} target={state.target} existingCampaign={null} currency={model.currency} compact />
+          <StructureDiagram
+            plan={model.plan}
+            config={config}
+            target={state.target}
+            existingCampaign={null}
+            currency={model.currency}
+            onRenameCampaign={(index, name) => dispatch({ type: 'campaignName', index, name })}
+            disabled={locked}
+            compact
+          />
         )}
         {run.phase === 'idle' && <IssuesList issues={issues} okText="Ready to launch." />}
       </div>

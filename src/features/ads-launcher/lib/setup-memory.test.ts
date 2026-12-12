@@ -11,8 +11,6 @@ import {
 
 const FULL = {
   adAccountId: '900000000000001',
-  pixelId: '2000000002',
-  pageId: '1000000001',
   storeId: 'store-1',
   displayLink: 'shop-a.com',
   urlTags: 'utm_source=fb',
@@ -33,6 +31,14 @@ describe('setup memory', () => {
     expect(readSetupMemory('u2')).toEqual({});
   });
 
+  it('never stores the page, pixel or Instagram account: they are picked for every launch', () => {
+    writeSetupMemory('u1', { ...FULL, pageId: '1', pixelId: '2', instagramUserId: '3' } as never);
+    expect(readSetupMemory('u1')).toEqual(FULL);
+    // An older build stored them: they are ignored on the way back in.
+    localStorage.setItem('ads-launcher:setup:u1', JSON.stringify({ adAccountId: 'a', pageId: '1', pixelId: '2' }));
+    expect(readSetupMemory('u1')).toEqual({ adAccountId: 'a' });
+  });
+
   it('never stores the pool, copy edits or an existing campaign', () => {
     writeSetupMemory('u1', { ...FULL, pool: ['a'], copy: { a: {} }, target: { mode: 'existing' }, campaignId: '1' } as never);
     const stored = JSON.parse(localStorage.getItem('ads-launcher:setup:u1')!);
@@ -40,7 +46,7 @@ describe('setup memory', () => {
   });
 
   it('keeps only string values', () => {
-    expect(pickSetupMemory({ adAccountId: 1, pixelId: '2', pageId: null })).toEqual({ pixelId: '2' });
+    expect(pickSetupMemory({ adAccountId: 1, storeId: '2', presetId: null })).toEqual({ storeId: '2' });
     expect(pickSetupMemory(null)).toEqual({});
   });
 
@@ -79,10 +85,10 @@ describe('setup memory', () => {
   it('saves a pending change when unmounted inside the debounce window', () => {
     vi.useFakeTimers();
     try {
-      const { rerender, unmount } = renderHook(({ v }) => useSetupMemory('u1', v), { initialProps: { v: { pageId: '1' } } });
-      rerender({ v: { pageId: '2' } });
+      const { rerender, unmount } = renderHook(({ v }) => useSetupMemory('u1', v), { initialProps: { v: { storeId: '1' } } });
+      rerender({ v: { storeId: '2' } });
       unmount();
-      expect(readSetupMemory('u1')).toEqual({ pageId: '2' });
+      expect(readSetupMemory('u1')).toEqual({ storeId: '2' });
     } finally {
       vi.useRealTimers();
     }

@@ -8,7 +8,6 @@ import notificationsRoutes from './src/routes/notifications.routes';
 import comprehensiveCogsRoutes from './src/routes/comprehensive-cogs.routes';
 import facebookRoutes from './src/routes/facebook.routes';
 import plRoutes from './src/routes/pl.routes';
-import adsLaunchRoutes from './src/routes/ads-launch.routes';
 import adsLauncherRoutes from './src/routes/ads-launcher.routes';
 import launchPresetsRoutes from './src/routes/launch-presets.routes';
 import creativesRoutes from './src/routes/creatives.routes';
@@ -25,6 +24,7 @@ import { startOrderSyncScheduler } from './src/jobs/order-sync-scheduler';
 // import { startAdluxScheduler } from './src/jobs/fb-adlux-scheduler';
 import { startFbTokenRefreshScheduler } from './src/jobs/fb-token-refresh';
 import { startFbMetricsScheduler } from './src/jobs/fb-metrics-scheduler';
+import { startAdAccountAlertScheduler } from './src/jobs/ad-account-alert-scheduler';
 import config from './src/config/app';
 
 const app = express();
@@ -72,7 +72,6 @@ app.use('/api/auth', authRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/facebook', facebookRoutes);
 app.use('/api/pl', plRoutes);
-app.use('/api/ads', adsLaunchRoutes);
 app.use('/api/ads-launcher', adsLauncherRoutes);
 app.use('/api/launch-presets', launchPresetsRoutes);
 app.use('/api/creatives', creativesRoutes);
@@ -110,4 +109,5 @@ app.listen(port, () => {
     startFbMetricsScheduler();
   }
   startOrderSyncScheduler();
+  startAdAccountAlertScheduler();
 });

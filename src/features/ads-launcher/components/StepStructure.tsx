@@ -3,7 +3,7 @@
  * and its blocking issues (§3.2).
  */
 import { useState, type ReactNode } from 'react';
-import type { ExistingCampaign, LaunchPreset, LaunchPresetConfig, NodeStatus } from '@contract/ads-launcher';
+import type { ExistingCampaign, LaunchPreset, LaunchPresetConfig, LauncherAudience, NodeStatus } from '@contract/ads-launcher';
 import type { PoolItem } from '../lib/pool';
 import type { LaunchTarget, PlannedAdset, StructurePlan } from '../lib/structure';
 import { AdsetEditDialog } from './AdsetEditDialog';
@@ -11,6 +11,7 @@ import { IssuesList } from './IssuesList';
 import { PresetForm } from './PresetForm';
 import { PresetPicker } from './PresetPicker';
 import { StructureDiagram } from './StructureDiagram';
+import { SplitByAngleSwitch } from './StructureFields';
 import { TargetPicker } from './TargetPicker';
 
 export interface StepStructureProps {
@@ -38,9 +39,13 @@ export interface StepStructureProps {
   noAccount: boolean;
   existingCampaign: ExistingCampaign | null;
   currency: string | null;
+  /** Custom audiences of the picked ad account; null = none picked yet. */
+  audiences: LauncherAudience[] | null;
   plan: StructurePlan | null;
   pool: PoolItem[];
   onOverride: (key: string, itemKeys: string[] | null) => void;
+  /** null = back to the name the template gives. */
+  onRenameCampaign: (index: number, name: string | null) => void;
   issues: string[];
   disabled?: boolean;
 }
@@ -89,6 +94,7 @@ export function StepStructure(props: StepStructureProps) {
           onSaveAsNew={props.onSaveAsNew}
           onStatus={props.onStatus}
           currency={props.currency}
+          audiences={props.audiences}
           disabled={disabled}
         />
       )}
@@ -108,6 +114,16 @@ export function StepStructure(props: StepStructureProps) {
       </Section>
 
       <Section title="Plan">
+        {config && (
+          <div className="rounded-xl border border-slate-200 bg-white p-3">
+            <SplitByAngleSwitch
+              structure={config.structure}
+              onChange={structure => props.onConfig({ ...config, structure })}
+              pool={props.pool}
+              disabled={disabled}
+            />
+          </div>
+        )}
         {config && plan ? (
           <StructureDiagram
             plan={plan}
@@ -116,6 +132,7 @@ export function StepStructure(props: StepStructureProps) {
             existingCampaign={props.existingCampaign}
             currency={props.currency}
             onEditAdset={setEditing}
+            onRenameCampaign={props.onRenameCampaign}
             disabled={disabled}
           />
         ) : (
@@ -130,7 +147,7 @@ export function StepStructure(props: StepStructureProps) {
           onOpenChange={o => !o && setEditing(null)}
           adset={editing}
           pool={props.pool}
-          adsPerAdset={config.structure.adsPerAdset}
+          adsPerAdset={config.structure.splitByAngle ? 'n' : config.structure.adsPerAdset}
           repeatToFill={config.structure.repeatToFill !== false}
           onSave={keys => editing && props.onOverride(editing.key, keys)}
         />

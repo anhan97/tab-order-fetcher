@@ -21,6 +21,8 @@ export const LIMITS = {
   adsPerCampaign: 200,
   audiencesPerPreset: 10,
   countriesPerAudience: 50,
+  customAudiencesPerAudience: 50,
+  interestsPerAudience: 100,
   ageMin: 13,
   ageMax: 65,
   metaBatchSize: 50,
@@ -44,6 +46,10 @@ export const CONVERSION_EVENTS = ['PURCHASE', 'ADD_TO_CART', 'INITIATE_CHECKOUT'
 export const CALLS_TO_ACTION = ['SHOP_NOW', 'LEARN_MORE', 'ORDER_NOW', 'BUY_NOW', 'GET_OFFER', 'SIGN_UP', 'SUBSCRIBE', 'CONTACT_US'] as const;
 export const NODE_STATUSES = ['PAUSED', 'ACTIVE'] as const;
 export const GENDERS = ['all', 'men', 'women'] as const;
+/** Ads Manager's "Customer lifecycle strategy" (Sales ad sets). */
+export const LIFECYCLE_STRATEGIES = ['all', 'new_customers'] as const;
+/** "People who purchased in the last N days" windows Meta accepts. */
+export const PURCHASE_WINDOWS = [30, 60, 90, 180, 730] as const;
 
 export type Objective = (typeof OBJECTIVES)[number];
 export type BudgetMode = (typeof BUDGET_MODES)[number];
@@ -53,6 +59,8 @@ export type ConversionEvent = (typeof CONVERSION_EVENTS)[number];
 export type CallToAction = (typeof CALLS_TO_ACTION)[number];
 export type NodeStatus = (typeof NODE_STATUSES)[number];
 export type Gender = (typeof GENDERS)[number];
+export type LifecycleStrategy = (typeof LIFECYCLE_STRATEGIES)[number];
+export type PurchaseWindow = (typeof PURCHASE_WINDOWS)[number];
 
 /** Strategies whose ad sets must carry a money amount (cost cap / bid cap). */
 export const AMOUNT_BID_STRATEGIES: readonly BidStrategy[] = ['COST_CAP', 'LOWEST_COST_WITH_BID_CAP'];
@@ -106,7 +114,13 @@ export const structureSchema = z
     campaigns: countSchema,
     adsetsPerCampaign: countSchema,
     adsPerAdset: countSchema,
-    repeatToFill: z.boolean().optional()
+    repeatToFill: z.boolean().optional(),
+    /**
+     * One ad set per creative angle, holding all that angle's creatives. Ad
+     * sets / campaign and ads / ad set no longer apply; campaigns still do
+     * ("n" = one campaign per angle).
+     */
+    splitByAngle: z.boolean().optional()
   })
   .refine(s => [s.campaigns, s.adsetsPerCampaign, s.adsPerAdset].filter(c => c === 'n').length <= 1, {
     message: '"n" can only be used at one level',
@@ -114,16 +128,61 @@ export const structureSchema = z
   });
 export type Structure = z.infer<typeof structureSchema>;
 
+/** A Meta object picked in the UI: id to send, name to show. */
+export const namedRefSchema = z.object({ id: fbIdSchema, name: z.string().trim().max(300) });
+export type NamedRef = z.infer<typeof namedRefSchema>;
+
 export const audienceSchema = z
   .object({
     label: z.string().trim().min(1, 'Name the audience').max(80),
     countries: z.array(z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, 'Use 2-letter country codes')).min(1, 'Pick at least one country').max(LIMITS.countriesPerAudience),
     ageMin: z.number().int().min(LIMITS.ageMin).max(LIMITS.ageMax),
     ageMax: z.number().int().min(LIMITS.ageMin).max(LIMITS.ageMax),
-    gender: z.enum(GENDERS)
+    gender: z.enum(GENDERS),
+    /**
+     * Custom + lookalike audiences to include / exclude. They belong to one ad
+     * account: launching into another account makes Meta reject the ad set.
+     */
+    customAudiences: z.array(namedRefSchema).max(LIMITS.customAudiencesPerAudience).optional(),
+    excludedAudiences: z.array(namedRefSchema).max(LIMITS.customAudiencesPerAudience).optional(),
+    /** Detailed targeting interests (account-agnostic). */
+    interests: z.array(namedRefSchema).max(LIMITS.interestsPerAudience).optional()
   })
   .refine(a => a.ageMin <= a.ageMax, { message: 'Min age must be ≤ max age', path: ['ageMin'] });
 export type Audience = z.infer<typeof audienceSchema>;
+
+const purchaseWindowSchema = z.union([z.literal(30), z.literal(60), z.literal(90), z.literal(180), z.literal(730)]);
+
+/**
+ * Customer lifecycle strategy of the ad sets (Meta: ad_set_goal; Sales
+ * campaigns only). 'new_customers' keeps them away from people who already
+ * bought: purchasers of the last `purchaseWindowDays` days and / or the
+ * customer lists in `existingCustomers`. `engagedAudiences` are left out too
+ * (people who engaged but did not buy). The lists are custom audiences, so
+ * they belong to one ad account.
+ */
+export const lifecycleSchema = z
+  .object({
+    strategy: z.enum(LIFECYCLE_STRATEGIES),
+    purchaseWindowDays: purchaseWindowSchema.optional(),
+    existingCustomers: z.array(namedRefSchema).max(LIMITS.customAudiencesPerAudience).optional(),
+    engagedAudiences: z.array(namedRefSchema).max(LIMITS.customAudiencesPerAudience).optional()
+  })
+  .superRefine((l, ctx) => {
+    if (l.strategy === 'new_customers' && !l.purchaseWindowDays && !l.existingCustomers?.length) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['purchaseWindowDays'],
+        message: 'Say who counts as an existing customer: a purchase window or a customer list'
+      });
+    }
+  });
+export type Lifecycle = z.infer<typeof lifecycleSchema>;
+
+/** The lifecycle the ad sets really get: only Sales campaigns have one. */
+export function activeLifecycle(lifecycle: Lifecycle | null | undefined, objective: string | null | undefined): Lifecycle | null {
+  return lifecycle?.strategy === 'new_customers' && objective === 'OUTCOME_SALES' ? lifecycle : null;
+}
 
 export const presetConfigSchema = z
   .object({
@@ -142,7 +201,9 @@ export const presetConfigSchema = z
       optimizationGoal: z.enum(OPTIMIZATION_GOALS),
       conversionEvent: z.enum(CONVERSION_EVENTS),
       advantagePlacements: z.boolean(),
-      audiences: z.array(audienceSchema).min(1, 'Add at least one audience').max(LIMITS.audiencesPerPreset)
+      audiences: z.array(audienceSchema).min(1, 'Add at least one audience').max(LIMITS.audiencesPerPreset),
+      /** Absent = all audiences. */
+      lifecycle: lifecycleSchema.optional()
     }),
     ad: z.object({ callToAction: z.enum(CALLS_TO_ACTION) }),
     status: z.enum(NODE_STATUSES)
@@ -296,10 +357,25 @@ export const targetingSchema = z
     ageMax: z.number().int().min(LIMITS.ageMin).max(LIMITS.ageMax),
     /** [] = all, [1] = men, [2] = women (Meta codes). */
     genders: z.array(z.union([z.literal(1), z.literal(2)])).max(1),
-    advantagePlacements: z.boolean()
+    advantagePlacements: z.boolean(),
+    customAudienceIds: z.array(fbIdSchema).max(LIMITS.customAudiencesPerAudience).optional(),
+    excludedAudienceIds: z.array(fbIdSchema).max(LIMITS.customAudiencesPerAudience).optional(),
+    interestIds: z.array(fbIdSchema).max(LIMITS.interestsPerAudience).optional()
   })
   .refine(t => t.ageMin <= t.ageMax, { message: 'ageMin must be ≤ ageMax', path: ['ageMin'] });
 export type LaunchTargeting = z.infer<typeof targetingSchema>;
+
+/** "Acquire new customers" on a new ad set: who to leave out. Absent = all audiences. */
+export const newCustomersSchema = z
+  .object({
+    purchaseWindowDays: purchaseWindowSchema.optional(),
+    existingCustomerIds: z.array(fbIdSchema).max(LIMITS.customAudiencesPerAudience).optional(),
+    engagedAudienceIds: z.array(fbIdSchema).max(LIMITS.customAudiencesPerAudience).optional()
+  })
+  .refine(n => !!n.purchaseWindowDays || !!n.existingCustomerIds?.length, {
+    message: 'Say who counts as an existing customer: a purchase window or a customer list'
+  });
+export type LaunchNewCustomers = z.infer<typeof newCustomersSchema>;
 
 const adsOfAdset = z.array(launchAdSpecSchema).min(1).max(LIMITS.adsPerAdset).optional();
 
@@ -330,6 +406,7 @@ export const launchAdsetSchema = z.discriminatedUnion('mode', [
     conversionEvent: z.enum(CONVERSION_EVENTS),
     pixelId: fbIdSchema.optional(),
     targeting: targetingSchema,
+    newCustomers: newCustomersSchema.optional(),
     status: z.enum(NODE_STATUSES),
     startTime: z.string().datetime({ offset: true }).optional(),
     ads: adsOfAdset
@@ -342,6 +419,8 @@ export const launchRequestSchema = z
     /** Meta ad account id, digits only (no `act_`). */
     adAccountId: fbIdSchema,
     pageId: fbIdSchema,
+    /** The page's Instagram account; ads on Instagram show as it (Meta: instagram_user_id). */
+    instagramUserId: fbIdSchema.optional(),
     pixelId: fbIdSchema.optional(),
     campaign: launchCampaignSchema,
     adsets: z.array(launchAdsetSchema).min(1).max(LIMITS.adsetsPerCampaign),
@@ -376,6 +455,9 @@ export const launchRequestSchema = z
       const cbo = !!campaign.dailyBudget;
       r.adsets.forEach((a, i) => {
         if (a.mode !== 'new') return;
+        if (a.newCustomers && campaign.objective !== 'OUTCOME_SALES') {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['adsets', i, 'newCustomers'], message: 'Only Sales campaigns can acquire new customers' });
+        }
         const strategy = cbo ? campaign.bidStrategy ?? 'LOWEST_COST_WITHOUT_CAP' : a.bidStrategy;
         if (!cbo && !a.dailyBudget) {
           ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['adsets', i, 'dailyBudget'], message: 'ABO ad sets need a daily budget' });
@@ -456,11 +538,63 @@ export interface ExistingCampaign {
   adsets: ExistingAdset[];
 }
 
+export interface LauncherPage {
+  externalId: string;
+  name: string;
+  pictureUrl: string | null;
+  /** Linked Instagram account, sent as instagram_user_id. */
+  instagramUserId: string | null;
+  /** Already added to the ad account (promote_pages). */
+  linked: boolean;
+}
+
+/**
+ * An Instagram account ads can run as (Meta: instagram_user_id): the ones
+ * connected to the ad account (usually through Business Manager) and the
+ * ones linked to a page.
+ */
+export interface LauncherInstagramAccount {
+  externalId: string;
+  username: string | null;
+  pictureUrl: string | null;
+  /** Pages this account is the linked Instagram of. */
+  pageIds: string[];
+}
+
+/** How one page or pixel has been used by past launches (GET /usage). */
+export interface LauncherUsageRow {
+  id: string;
+  /** Ads for the product asked about, in this store. */
+  productAds: number;
+  /** Ads for this store, any product. */
+  storeAds: number;
+  /** Ads for the owner's other stores. */
+  otherStoreAds: number;
+  lastUsedAt: string;
+}
+
+export interface LauncherUsage {
+  pages: LauncherUsageRow[];
+  pixels: LauncherUsageRow[];
+}
+
+export interface LauncherAudience {
+  externalId: string;
+  name: string;
+  /** CUSTOM, LOOKALIKE, WEBSITE, ENGAGEMENT… as Meta reports it. */
+  subtype: string | null;
+  approximateCount: number | null;
+}
+
 export interface LauncherOptions {
   adAccount: LauncherAdAccount;
-  pages: Array<{ externalId: string; name: string; pictureUrl: string | null }>;
+  pages: LauncherPage[];
+  /** Instagram accounts the ads can run as (any page may be paired with them). */
+  instagramAccounts: LauncherInstagramAccount[];
   pixels: Array<{ externalId: string; name: string }>;
   campaigns: ExistingCampaign[];
+  /** Custom + lookalike audiences of the ad account. */
+  audiences: LauncherAudience[];
   /** Non-fatal problems loading part of the options (e.g. no pixel permission). */
   warnings: string[];
 }
@@ -471,6 +605,40 @@ export interface LandingStore {
   hostname: string;
   product: { productId: string; handle: string; title: string; url: string; listingStatus: 'active' | 'draft' | 'archived' | 'unpublished' } | null;
   pages: Array<{ id: string; title: string; url: string }>;
+}
+
+export interface InterestOption {
+  id: string;
+  name: string;
+  audienceSizeLower: number | null;
+  audienceSizeUpper: number | null;
+  path: string[];
+}
+
+// ─── Launch history ─────────────────────────────────────────────────────────
+
+export interface LaunchHistoryRow {
+  /** Mirror row id. */
+  id: string;
+  externalId: string;
+  name: string;
+  adAccountId: string;
+  isDemo: boolean;
+  status: string;
+  objective: string | null;
+  /** Minor units; null = ABO. */
+  dailyBudget: string | null;
+  bidStrategy: string | null;
+  adsets: number;
+  ads: number;
+  launchedBy: string | null;
+  createdAt: string;
+}
+
+export interface LaunchHistoryPage {
+  items: LaunchHistoryRow[];
+  total: number;
+  hasMore: boolean;
 }
 
 // ─── Creatives ──────────────────────────────────────────────────────────────

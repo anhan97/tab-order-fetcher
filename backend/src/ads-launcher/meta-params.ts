@@ -9,6 +9,7 @@ import {
   type BidStrategy,
   type CallToAction,
   type LaunchAdsetSpec,
+  type LaunchNewCustomers,
   type LaunchTargeting,
   type NodeStatus,
   type Objective,
@@ -83,6 +84,9 @@ export function targetingFields(t: LaunchTargeting): MetaFields {
     targeting_automation: { advantage_audience: 1 }
   };
   if (t.genders.length === 1) out.genders = t.genders;
+  if (t.customAudienceIds?.length) out.custom_audiences = t.customAudienceIds.map(id => ({ id }));
+  if (t.excludedAudienceIds?.length) out.excluded_custom_audiences = t.excludedAudienceIds.map(id => ({ id }));
+  if (t.interestIds?.length) out.flexible_spec = [{ interests: t.interestIds.map(id => ({ id })) }];
   if (!t.advantagePlacements) {
     out.publisher_platforms = ['facebook', 'instagram'];
     out.facebook_positions = ['feed', 'story', 'facebook_reels'];
@@ -138,6 +142,22 @@ export function adsetBidFields(a: NewAdset, holder: BidHolder): MetaFields {
   return out;
 }
 
+/**
+ * Meta's ad_set_goal for "Acquire new customers": type 2 leaves out existing
+ * customers, type 1 engaged people as well. Existing customers are the given
+ * custom audiences and / or everyone who purchased in the last N days.
+ */
+export function adSetGoalFields(n: LaunchNewCustomers): MetaFields {
+  const existing = n.existingCustomerIds ?? [];
+  const engaged = n.engagedAudienceIds ?? [];
+  return {
+    type: engaged.length ? 1 : 2,
+    ...(existing.length ? { existing_customers_exclusions: existing } : {}),
+    ...(engaged.length ? { engaged_audiences_exclusions: engaged } : {}),
+    ...(n.purchaseWindowDays ? { existing_customers_auto_exclusion_retention_days: n.purchaseWindowDays } : {})
+  };
+}
+
 export function adsetFields(a: NewAdset, ctx: { campaignId: string; holder: BidHolder; pixelId?: string }): MetaFields {
   const fields: MetaFields = {
     name: a.name,
@@ -155,6 +175,7 @@ export function adsetFields(a: NewAdset, ctx: { campaignId: string; holder: BidH
       custom_event_type: a.optimizationGoal === 'VALUE' ? 'PURCHASE' : a.conversionEvent
     };
   }
+  if (a.newCustomers) fields.ad_set_goal = adSetGoalFields(a.newCustomers);
   if (a.startTime) fields.start_time = a.startTime;
   return fields;
 }
@@ -173,6 +194,8 @@ const nonEmpty = (o: Record<string, unknown>) =>
 export function imageCreativeFields(c: {
   name: string;
   pageId: string;
+  /** Instagram account the ad runs as on Instagram (replaces instagram_actor_id). */
+  instagramUserId?: string;
   imageHash: string;
   link: string;
   displayLink?: string;
@@ -185,6 +208,7 @@ export function imageCreativeFields(c: {
     url_tags: c.urlTags,
     object_story_spec: {
       page_id: c.pageId,
+      ...(c.instagramUserId ? { instagram_user_id: c.instagramUserId } : {}),
       link_data: nonEmpty({
         link: c.link,
         image_hash: c.imageHash,
@@ -201,6 +225,7 @@ export function imageCreativeFields(c: {
 export function videoCreativeFields(c: {
   name: string;
   pageId: string;
+  instagramUserId?: string;
   videoId: string;
   thumbnail: { imageHash: string } | { imageUrl: string };
   link: string;
@@ -213,6 +238,7 @@ export function videoCreativeFields(c: {
     url_tags: c.urlTags,
     object_story_spec: {
       page_id: c.pageId,
+      ...(c.instagramUserId ? { instagram_user_id: c.instagramUserId } : {}),
       video_data: nonEmpty({
         video_id: c.videoId,
         ...('imageHash' in c.thumbnail ? { image_hash: c.thumbnail.imageHash } : { image_url: c.thumbnail.imageUrl }),

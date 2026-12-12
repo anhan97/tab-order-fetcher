@@ -6,13 +6,34 @@
  * call so tests can assert on sharing / caching. Failure hooks let tests make
  * one element of a batch fail.
  */
-import type { ExistingCampaign } from './contract';
+import type { ExistingCampaign, InterestOption, LauncherAudience, LauncherInstagramAccount, LauncherPage } from './contract';
 import type { MetaFields } from './meta-params';
-import type { BatchResult, MetaAdsWriter, RemoteAdSet, RemoteCampaign } from './meta-ads-writer';
+import type { BatchResult, MetaAdsWriter, RemoteAdSet, RemoteCampaign, VideoStatus } from './meta-ads-writer';
 import { knownBidStrategy } from './meta-ads-writer';
 
 export const DEMO_AD_ACCOUNT = { id: '900000000000001', name: 'Demo account (no Meta calls)', currency: 'USD' };
-export const DEMO_PAGE = { externalId: '900000000000101', name: 'Demo Page', pictureUrl: null };
+export const DEMO_PAGE: LauncherPage = { externalId: '900000000000101', name: 'Demo Page', pictureUrl: null, instagramUserId: '900000000000301', linked: true };
+/** A business usually has many pages; only some are linked to the ad account. */
+export const DEMO_PAGES: LauncherPage[] = [
+  DEMO_PAGE,
+  { externalId: '900000000000102', name: 'Demo Brand Two', pictureUrl: null, instagramUserId: null, linked: false },
+  { externalId: '900000000000103', name: 'Demo Outlet', pictureUrl: null, instagramUserId: '900000000000303', linked: false }
+];
+/** Two linked to pages, one connected only to the ad account (as through Business Manager). */
+export const DEMO_INSTAGRAM_ACCOUNTS: LauncherInstagramAccount[] = [
+  { externalId: '900000000000304', username: 'demo.brand', pictureUrl: null, pageIds: [] },
+  { externalId: '900000000000301', username: 'demo.page', pictureUrl: null, pageIds: ['900000000000101'] },
+  { externalId: '900000000000303', username: 'demo.outlet', pictureUrl: null, pageIds: ['900000000000103'] }
+];
+export const DEMO_AUDIENCES: LauncherAudience[] = [
+  { externalId: '900000000000401', name: 'Purchasers 180d', subtype: 'WEBSITE', approximateCount: 12000 },
+  { externalId: '900000000000402', name: 'LAL 1% Purchasers US', subtype: 'LOOKALIKE', approximateCount: 2300000 }
+];
+const DEMO_INTERESTS: InterestOption[] = [
+  { id: '6003107902433', name: 'Hair care', audienceSizeLower: 150000000, audienceSizeUpper: 180000000, path: ['Interests', 'Beauty', 'Hair care'] },
+  { id: '6003348604581', name: 'Hairstyle', audienceSizeLower: 90000000, audienceSizeUpper: 110000000, path: ['Interests', 'Beauty', 'Hairstyle'] },
+  { id: '6003020834693', name: 'Travel', audienceSizeLower: 800000000, audienceSizeUpper: 900000000, path: ['Interests', 'Travel'] }
+];
 export const DEMO_PIXEL = { externalId: '900000000000201', name: 'Demo Pixel' };
 
 export const isDemoAccount = (adAccountId: string) => adAccountId.replace(/^act_/, '') === DEMO_AD_ACCOUNT.id;
@@ -36,7 +57,8 @@ export interface FakeWriterOptions {
   failUpload?: (name: string) => string | null;
   failCreative?: (fields: MetaFields) => string | null;
   failAd?: (fields: MetaFields) => string | null;
-  /** Video status sequence returned by getVideoStatus (default: ready). */
+  /** Errors returned by fail* hooks that start with "transient:" are flagged transient. */
+  /** Video status sequence, one entry per polling round (default: ready). */
   videoStatuses?: Array<'ready' | 'processing' | 'error'>;
   /** Isolated state (tests) instead of the process-wide demo store. */
   isolated?: boolean;
@@ -103,11 +125,13 @@ export class FakeMetaAdsWriter implements MetaAdsWriter {
   }
 
   private videoPolls = 0;
-  async getVideoStatus(videoId: string) {
-    this.calls.push({ op: 'getVideoStatus', payload: videoId });
+  async getVideoStatuses(videoIds: string[]) {
+    this.calls.push({ op: 'getVideoStatuses', payload: videoIds });
     const seqList = this.opts.videoStatuses;
     const status = seqList ? seqList[Math.min(this.videoPolls++, seqList.length - 1)] : 'ready';
-    return status === 'error' ? { status, detail: 'Fake processing error' } : { status };
+    const out = new Map<string, VideoStatus>();
+    for (const id of videoIds) out.set(id, status === 'error' ? { status, detail: 'Fake processing error' } : { status });
+    return out;
   }
 
   async getVideoThumbnailUrl(videoId: string) {
@@ -119,7 +143,7 @@ export class FakeMetaAdsWriter implements MetaAdsWriter {
     this.calls.push({ op: 'createCreatives', adAccountId, payload: items });
     return items.map(fields => {
       const fail = this.opts.failCreative?.(fields);
-      if (fail) return { error: fail };
+      if (fail) return fail.startsWith('transient:') ? { error: fail.slice(10).trim(), transient: true } : { error: fail };
       const id = nextId();
       this.store.creatives.set(id, fields);
       return { id };
@@ -141,7 +165,7 @@ export class FakeMetaAdsWriter implements MetaAdsWriter {
     this.calls.push({ op: 'createAds', adAccountId, payload: items });
     return items.map(fields => {
       const fail = this.opts.failAd?.(fields);
-      if (fail) return { error: fail };
+      if (fail) return fail.startsWith('transient:') ? { error: fail.slice(10).trim(), transient: true } : { error: fail };
       const id = nextId();
       this.store.ads.set(id, { fields, creativeId: String((fields.creative as any)?.creative_id ?? '') });
       return { id };
@@ -168,7 +192,16 @@ export class FakeMetaAdsWriter implements MetaAdsWriter {
   }
 
   async listPages() {
-    return [DEMO_PAGE];
+    return { pages: DEMO_PAGES, instagramAccounts: DEMO_INSTAGRAM_ACCOUNTS, warnings: [] };
+  }
+
+  async listCustomAudiences() {
+    return DEMO_AUDIENCES;
+  }
+
+  async searchInterests(query: string) {
+    const q = query.trim().toLowerCase();
+    return DEMO_INTERESTS.filter(i => i.name.toLowerCase().includes(q));
   }
 
   async listPixels() {

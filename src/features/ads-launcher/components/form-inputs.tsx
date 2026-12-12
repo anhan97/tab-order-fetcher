@@ -1,6 +1,6 @@
 /**
- * Inputs that keep what the user is typing locally (an empty box, "U" on the
- * way to "US") and only push a parsed value up.
+ * Inputs that keep what the user is typing locally (an empty box on the way
+ * to a number) and only push a parsed value up.
  */
 import { useEffect, useState } from 'react';
 import { Input } from '@/components/ui/input';
@@ -88,32 +88,5 @@ export function CountInput({
         n
       </button>
     </div>
-  );
-}
-
-const parseCountries = (text: string) =>
-  text
-    .split(/[\s,;]+/)
-    .map(s => s.trim().toUpperCase())
-    .filter(Boolean);
-
-export function CountriesInput({ value, onChange, disabled }: { value: string[]; onChange: (v: string[]) => void; disabled?: boolean }) {
-  const [text, setText] = useState(value.join(', '));
-  useEffect(() => {
-    setText(t => (parseCountries(t).join(',') === value.join(',') ? t : value.join(', ')));
-  }, [value]);
-  return (
-    <Input
-      value={text}
-      disabled={disabled}
-      placeholder="US, CA"
-      className="h-9 uppercase"
-      aria-label="Countries"
-      onChange={e => {
-        setText(e.target.value);
-        onChange(parseCountries(e.target.value));
-      }}
-      onBlur={() => setText(value.join(', '))}
-    />
   );
 }

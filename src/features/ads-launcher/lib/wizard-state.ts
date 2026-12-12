@@ -25,12 +25,16 @@ export interface WizardState {
   target: LaunchTarget;
   /** Hand-edited ad sets, `"c:s"` → item keys. */
   overrides: Record<string, string[]>;
+  /** Campaign names typed by hand, by campaign index (the rest follow the template). */
+  campaignNames: Record<number, string>;
   /** Copy edits by creative id. */
   copy: Record<string, CopyOverride>;
   /** `<input type="datetime-local">` value; '' = start now. */
   startTime: string;
   /** The user confirmed launching ACTIVE. */
   activeConfirmed: boolean;
+  /** The page / pixel warnings the user confirmed (identityAckKey). */
+  identityAck: string;
 }
 
 export type WizardAction =
@@ -48,10 +52,12 @@ export type WizardAction =
   | { type: 'saved'; presetId: string; config: LaunchPresetConfig }
   | { type: 'target'; target: LaunchTarget }
   | { type: 'override'; key: string; itemKeys: string[] | null }
+  | { type: 'campaignName'; index: number; name: string | null }
   | { type: 'copy'; creativeId: string; patch: CopyOverride }
   | { type: 'copy/reset'; creativeId: string }
   | { type: 'startTime'; value: string }
   | { type: 'status'; status: NodeStatus; confirmed?: boolean }
+  | { type: 'identityAck'; key: string }
   | { type: 'launchMore' };
 
 export function initialWizardState(memory: SetupMemory = {}, extra: Partial<WizardState> = {}): WizardState {
@@ -60,8 +66,6 @@ export function initialWizardState(memory: SetupMemory = {}, extra: Partial<Wiza
     setup: {
       ...EMPTY_SETUP,
       adAccountId: memory.adAccountId ?? '',
-      pixelId: memory.pixelId ?? '',
-      pageId: memory.pageId ?? '',
       storeId: memory.storeId ?? '',
       displayLink: memory.displayLink ?? '',
       urlTags: memory.urlTags ?? DEFAULT_URL_TAGS
@@ -74,9 +78,11 @@ export function initialWizardState(memory: SetupMemory = {}, extra: Partial<Wiza
     dirty: false,
     target: { mode: 'new' },
     overrides: {},
+    campaignNames: {},
     copy: {},
     startTime: '',
     activeConfirmed: false,
+    identityAck: '',
     ...extra
   };
 }
@@ -95,21 +101,44 @@ function pruneOverrides(overrides: Record<string, string[]>, pool: PoolItem[]): 
 const sameStructure = (a: LaunchPresetConfig | null, b: LaunchPresetConfig | null) =>
   JSON.stringify(a?.structure ?? null) === JSON.stringify(b?.structure ?? null);
 
+/**
+ * Typed campaign names stay while the campaigns are still the same ones: a
+ * fixed number of them, unchanged. With one campaign per item / angle, any
+ * change of structure reshuffles which campaign is which.
+ */
+const sameCampaigns = (a: LaunchPresetConfig | null, b: LaunchPresetConfig | null) =>
+  !!a && !!b && a.structure.campaigns === b.structure.campaigns && (a.structure.campaigns !== 'n' || sameStructure(a, b));
+
 function withPool(state: WizardState, pool: PoolItem[]): WizardState {
-  return { ...state, pool, overrides: pruneOverrides(state.overrides, pool) };
+  // Split by angle: another item can add an angle and shift every ad set, so
+  // a hand edit no longer points at the ad set it was made for.
+  const overrides = state.config?.structure.splitByAngle ? {} : pruneOverrides(state.overrides, pool);
+  // With one campaign per item / angle the pool decides which campaign is
+  // which, so a typed name would land on another campaign.
+  const campaignNames = state.config?.structure.campaigns === 'n' ? {} : state.campaignNames;
+  return { ...state, pool, overrides, campaignNames };
 }
 
 export function wizardReducer(state: WizardState, action: WizardAction): WizardState {
   switch (action.type) {
     case 'step':
       return { ...state, step: Math.max(0, Math.min(WIZARD_STEPS.length - 1, action.step)) };
-    case 'setup':
-      return { ...state, setup: { ...state.setup, ...action.patch } };
+    case 'setup': {
+      // Another page → its own linked Instagram account, unless one is picked too.
+      const pageChanged = action.patch.pageId !== undefined && action.patch.pageId !== state.setup.pageId;
+      const reset = pageChanged && action.patch.instagramUserId === undefined ? { instagramUserId: '' } : {};
+      return { ...state, setup: { ...state.setup, ...reset, ...action.patch } };
+    }
     case 'account':
       if (action.adAccountId === state.setup.adAccountId) return state;
-      // Pixel / page are re-validated against the new account's options; an
-      // existing campaign belongs to the old account, so it goes.
-      return { ...state, setup: { ...state.setup, adAccountId: action.adAccountId }, target: { mode: 'new' } };
+      // Page and pixel are picked for this account, and an existing campaign
+      // belongs to the old one, so they all go.
+      return {
+        ...state,
+        setup: { ...state.setup, adAccountId: action.adAccountId, pixelId: '', pageId: '', instagramUserId: '' },
+        target: { mode: 'new' },
+        identityAck: ''
+      };
     case 'landing':
       return {
         ...state,
@@ -141,6 +170,8 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
         config: action.config,
         dirty: false,
         overrides: sameStructure(state.config, action.config) ? state.overrides : {},
+        // Another preset names its campaigns its own way.
+        campaignNames: action.presetId === state.presetId && sameCampaigns(state.config, action.config) ? state.campaignNames : {},
         activeConfirmed: false
       };
     case 'config':
@@ -149,6 +180,7 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
         config: action.config,
         dirty: true,
         overrides: sameStructure(state.config, action.config) ? state.overrides : {},
+        campaignNames: sameCampaigns(state.config, action.config) ? state.campaignNames : {},
         activeConfirmed: action.config.status === 'ACTIVE' ? state.activeConfirmed : false
       };
     case 'saved':
@@ -160,6 +192,13 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
       if (action.itemKeys && action.itemKeys.length) overrides[action.key] = action.itemKeys;
       else delete overrides[action.key];
       return { ...state, overrides };
+    }
+    case 'campaignName': {
+      const campaignNames = { ...state.campaignNames };
+      const name = (action.name ?? '').trim();
+      if (name) campaignNames[action.index] = name;
+      else delete campaignNames[action.index];
+      return { ...state, campaignNames };
     }
     case 'copy':
       return { ...state, copy: { ...state.copy, [action.creativeId]: { ...state.copy[action.creativeId], ...action.patch } } };
@@ -178,13 +217,19 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
         dirty: state.dirty || state.config.status !== action.status,
         activeConfirmed: action.status === 'ACTIVE' ? !!action.confirmed : false
       };
+    case 'identityAck':
+      return { ...state, identityAck: action.key };
     case 'launchMore':
-      // Keep the setup and the preset; start a new pool.
+      // Keep the setup and the preset; start a new pool. Page and pixel are
+      // picked again: the next launch may be another product's.
       return {
         ...state,
-        step: STEP.creatives,
+        step: STEP.setup,
+        setup: { ...state.setup, pixelId: '', pageId: '', instagramUserId: '' },
+        identityAck: '',
         pool: [],
         overrides: {},
+        campaignNames: {},
         copy: {},
         target: { mode: 'new' },
         startTime: '',
@@ -199,8 +244,6 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
 export function memoryOf(state: WizardState): SetupMemory {
   return {
     adAccountId: state.setup.adAccountId,
-    pixelId: state.setup.pixelId,
-    pageId: state.setup.pageId,
     storeId: state.setup.storeId,
     displayLink: state.setup.displayLink,
     urlTags: state.setup.urlTags,

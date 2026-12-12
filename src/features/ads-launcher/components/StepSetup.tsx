@@ -6,12 +6,13 @@ import { AlertTriangle, Package, RotateCcw } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
-import { DEFAULT_URL_TAGS, LIMITS, type LauncherOptions, type ProductOption } from '@contract/ads-launcher';
+import { DEFAULT_URL_TAGS, LIMITS, type LauncherOptions, type LauncherUsage, type ProductOption } from '@contract/ads-launcher';
 import type { LandingGroup } from '../lib/landing';
 import { CUSTOM_LANDING, displayLinkFor } from '../lib/landing';
 import type { LaunchSetup } from '../lib/structure';
 import type { LauncherProduct } from '../hooks/use-launcher-model';
-import { Field, LandingSelect, PageField, PixelField, ProductSelect } from './setup-fields';
+import { Field, IdentityGuard, InstagramField, LandingSelect, PageField, PixelField, ProductSelect } from './setup-fields';
+import type { IdentityWarning } from '../lib/identity-guard';
 import { IssuesList } from './IssuesList';
 
 export interface StepSetupProps {
@@ -23,8 +24,12 @@ export interface StepSetupProps {
   productsLoading: boolean;
   onProduct: (id: string) => void;
   options: LauncherOptions | null;
+  usage?: LauncherUsage | null;
+  identity?: { warnings: IdentityWarning[]; confirmed: boolean; onConfirm: (checked: boolean) => void };
   optionsLoading: boolean;
   optionsError: string | null;
+  onReloadOptions?: () => void;
+  optionsReloading?: boolean;
   pixelRequired: boolean;
   groups: LandingGroup[];
   landingLoading: boolean;
@@ -88,6 +93,22 @@ export function StepSetup(props: StepSetupProps) {
       </Section>
 
       <Section title="Pixel & page">
+        {props.onReloadOptions && (
+          <div className="-mt-1 mb-2 flex justify-end">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 gap-1 px-2 text-xs text-slate-600"
+              onClick={props.onReloadOptions}
+              disabled={disabled || props.optionsReloading || props.optionsLoading}
+              title="Pages, Instagram accounts, pixels and audiences are kept for 10 minutes to spare Meta's rate limit"
+            >
+              <RotateCcw className={props.optionsReloading ? 'h-3.5 w-3.5 animate-spin' : 'h-3.5 w-3.5'} />
+              {props.optionsReloading ? 'Reloading…' : 'Reload pages, Instagram & pixels'}
+            </Button>
+          </div>
+        )}
         {props.optionsError && (
           <p className="mb-3 flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50 p-2 text-xs text-rose-700">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -107,6 +128,7 @@ export function StepSetup(props: StepSetupProps) {
             required={props.pixelRequired}
             loading={props.optionsLoading}
             disabled={disabled}
+            usage={props.usage?.pixels}
           />
           <PageField
             options={options}
@@ -114,8 +136,18 @@ export function StepSetup(props: StepSetupProps) {
             onChange={pageId => props.onSetup({ pageId })}
             loading={props.optionsLoading}
             disabled={disabled}
+            usage={props.usage?.pages}
+          />
+          <InstagramField
+            options={options}
+            pageId={setup.pageId}
+            value={setup.instagramUserId}
+            onChange={instagramUserId => props.onSetup({ instagramUserId })}
+            loading={props.optionsLoading}
+            disabled={disabled}
           />
         </div>
+        {props.identity && <IdentityGuard {...props.identity} disabled={disabled} className="mt-3" />}
       </Section>
 
       <Section

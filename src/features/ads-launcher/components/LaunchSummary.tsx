@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { AlertTriangle, Pencil } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
+  activeLifecycle,
   bidStrategyLabel,
   needsPixel,
   type ExistingCampaign,
@@ -22,8 +23,10 @@ import {
   ctaLabel,
   formatMoney,
   goalLabel,
+  lifecycleText,
   objectiveLabel
 } from '../lib/format';
+import type { IdentityWarning } from '../lib/identity-guard';
 import type { PoolItem } from '../lib/pool';
 import type { LaunchSetup, LaunchTarget, StructurePlan } from '../lib/structure';
 import { STEP } from '../lib/wizard-state';
@@ -40,6 +43,8 @@ export interface LaunchSummaryProps {
   target: LaunchTarget;
   existingCampaign: ExistingCampaign | null;
   currency: string | null;
+  /** Unusual page / pixel picks the user confirmed: shown once more before launching. */
+  warnings?: IdentityWarning[];
   onEdit: (step: number) => void;
   disabled?: boolean;
 }
@@ -68,9 +73,16 @@ export function LaunchSummary(props: LaunchSummaryProps) {
   const pixel = options?.pixels.find(p => p.externalId === setup.pixelId) ?? null;
   const existing = target.mode === 'existing' ? target : null;
   const existingAdset = existing?.adsetId ? existingCampaign?.adsets.find(a => a.externalId === existing.adsetId) ?? null : null;
+  const lifecycle = lifecycleText(activeLifecycle(config.adset.lifecycle, existing ? existingCampaign?.objective : config.campaign.objective));
   const pixelMissing = needsPixel(config.adset.optimizationGoal) && !setup.pixelId && !existingAdset;
   const fromCreative = props.pool.some(i => i.kind === 'creative');
   const adsets = plan.campaigns.flatMap(c => c.adsets);
+  const warned = (...kinds: IdentityWarning['kind'][]) =>
+    (props.warnings ?? []).filter(w => kinds.includes(w.kind)).map(w => (
+      <p key={`${w.kind}:${w.id}`} className="mt-1 flex items-start gap-1 text-xs text-amber-700">
+        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> <span className="min-w-0 break-words">{w.message}</span>
+      </p>
+    ));
 
   return (
     <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
@@ -90,6 +102,7 @@ export function LaunchSummary(props: LaunchSummaryProps) {
           <PageAvatar name={page?.name} pictureUrl={page?.pictureUrl} className="h-6 w-6" />
           <span className="truncate">{page?.name ?? (setup.pageId || '—')}</span>
         </span>
+        {warned('page', 'post')}
       </Row>
 
       <Row label="Pixel" onEdit={() => onEdit(STEP.setup)} disabled={disabled}>
@@ -103,6 +116,7 @@ export function LaunchSummary(props: LaunchSummaryProps) {
             <AlertTriangle className="h-3.5 w-3.5" /> {goalLabel(config.adset.optimizationGoal)} optimisation needs a pixel.
           </p>
         )}
+        {warned('pixel')}
       </Row>
 
       <Row label={`Pool · ${props.pool.length}`} onEdit={() => onEdit(STEP.creatives)} disabled={disabled}>
@@ -147,6 +161,7 @@ export function LaunchSummary(props: LaunchSummaryProps) {
                   {config.campaign.budgetMode === 'ABO' || (existing && !(existingCampaign?.dailyBudget || existingCampaign?.lifetimeBudget))
                     ? ` · ${formatMoney(config.campaign.dailyBudget, currency)}/day · ${bidSummary(config, currency)}`
                     : ''}
+                  {lifecycle ? ` · ${lifecycle}` : ''}
                 </span>
               </li>
             ))}
