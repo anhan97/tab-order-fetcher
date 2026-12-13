@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  normalizeHost, landingUrlsOfCreative, buildHostIndex, storeForHost, decideStoreByUrls
+  normalizeHost, landingUrlsOfCreative, buildHostIndex, storeForHost, decideStoreByUrls, pickPreferred
 } from '../src/services/campaign-automap.service';
 
 describe('normalizeHost', () => {
@@ -47,16 +47,22 @@ describe('host index', () => {
     { storeId: 's2', hosts: ['beta.myshopify.com', 'beta.com', 'shared.com'] },
     { storeId: 's3', hosts: ['shared.com'] }
   ]);
-  it('maps each host to its store and drops hosts claimed twice', () => {
-    expect(index.get('alpha.com')).toBe('s1');
-    expect(index.get('beta.myshopify.com')).toBe('s2');
-    expect(index.has('shared.com')).toBe(false);
+  it('maps each host to its store rows (two rows = same storefront connected twice)', () => {
+    expect(index.get('alpha.com')).toEqual(['s1']);
+    expect(index.get('beta.myshopify.com')).toEqual(['s2']);
+    expect(index.get('shared.com')).toEqual(['s2', 's3']);
   });
   it('matches subdomains to the parent domain', () => {
-    expect(storeForHost('shop.alpha.com', index)).toBe('s1');
-    expect(storeForHost('alpha.com', index)).toBe('s1');
-    expect(storeForHost('gamma.com', index)).toBeNull();
-    expect(storeForHost('com', index)).toBeNull();
+    expect(storeForHost('shop.alpha.com', index)).toEqual(['s1']);
+    expect(storeForHost('alpha.com', index)).toEqual(['s1']);
+    expect(storeForHost('gamma.com', index)).toEqual([]);
+    expect(storeForHost('com', index)).toEqual([]);
+  });
+  it('pickPreferred chooses the row with the most mappings', () => {
+    expect(pickPreferred(['a'])).toBe('a');
+    expect(pickPreferred(['a', 'b'])).toBeNull();
+    expect(pickPreferred(['a', 'b'], new Map([['b', 6]]))).toBe('b');
+    expect(pickPreferred(['a', 'b'], new Map([['a', 2], ['b', 2]]))).toBeNull();
   });
 });
 
@@ -76,6 +82,12 @@ describe('decideStoreByUrls', () => {
   });
   it('ignores Facebook / Instagram / WhatsApp destinations and unknown hosts', () => {
     expect(decideStoreByUrls(['https://www.facebook.com/x', 'https://wa.me/1', 'https://other.com'], index)).toEqual({ kind: 'none' });
+  });
+  it('two rows of one storefront: account access, then existing mappings decide', () => {
+    const dup = buildHostIndex([{ storeId: 'r1', hosts: ['caryona.com'] }, { storeId: 'r2', hosts: ['caryona.com'] }]);
+    expect(decideStoreByUrls(['https://caryona.com/p'], dup, new Set(['r2']))).toEqual({ kind: 'match', storeId: 'r2', url: 'https://caryona.com/p' });
+    expect(decideStoreByUrls(['https://caryona.com/p'], dup, undefined, new Map([['r2', 6]]))).toEqual({ kind: 'match', storeId: 'r2', url: 'https://caryona.com/p' });
+    expect(decideStoreByUrls(['https://caryona.com/p'], dup).kind).toBe('conflict');
   });
   it('only considers stores the ad account may map to', () => {
     expect(decideStoreByUrls(['https://alpha.com/p', 'https://beta.com/p'], index, new Set(['s2'])))
