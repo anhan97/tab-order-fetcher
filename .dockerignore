@@ -3,6 +3,8 @@ dist
 backend
 # …except the Ads Launcher contract the web app imports (@contract/ads-launcher).
 !backend/src/ads-launcher/contract.ts
+# …and the KPI math shared with the MCP endpoint (@contract/ecom-metrics).
+!backend/src/lib/ecom-metrics.ts
 .git
 .playwright-mcp
 *.log
