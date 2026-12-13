@@ -81,31 +81,43 @@ export function landingUrlsOfCreative(c: any): string[] {
   return [...new Set(out)];
 }
 
-/** host → storeId. A host claimed by two stores is dropped (ambiguous). */
-export function buildHostIndex(stores: Array<{ storeId: string; hosts: string[] }>): Map<string, string> {
-  const owner = new Map<string, string>();
-  const clash = new Set<string>();
+/**
+ * host → store rows answering on it. Usually one; several when the same
+ * Shopify store is connected by two users (two ShopifyStore rows).
+ */
+export function buildHostIndex(stores: Array<{ storeId: string; hosts: string[] }>): Map<string, string[]> {
+  const index = new Map<string, string[]>();
   for (const s of stores) {
     for (const raw of s.hosts) {
       const h = normalizeHost(raw);
       if (!h) continue;
-      const prev = owner.get(h);
-      if (prev && prev !== s.storeId) clash.add(h);
-      else owner.set(h, s.storeId);
+      const list = index.get(h) ?? [];
+      if (!list.includes(s.storeId)) list.push(s.storeId);
+      index.set(h, list);
     }
   }
-  for (const h of clash) owner.delete(h);
-  return owner;
+  return index;
 }
 
-/** The store a host belongs to: exact host, else a parent domain (shop.brand.com → brand.com). */
-export function storeForHost(host: string, index: Map<string, string>): string | null {
+/** Store rows a host belongs to: exact host, else a parent domain (shop.brand.com → brand.com). */
+export function storeForHost(host: string, index: Map<string, string[]>): string[] {
   const labels = host.split('.');
   for (let i = 0; i <= labels.length - 2; i++) {
     const hit = index.get(labels.slice(i).join('.'));
-    if (hit) return hit;
+    if (hit?.length) return hit;
   }
-  return null;
+  return [];
+}
+
+/**
+ * One row out of several for the same storefront: the one the team already
+ * maps campaigns to (most mappings). Null when that does not single one out.
+ */
+export function pickPreferred(candidates: string[], preference?: Map<string, number>): string | null {
+  if (candidates.length === 1) return candidates[0];
+  if (!preference) return null;
+  const scored = candidates.map(id => ({ id, n: preference.get(id) ?? 0 })).sort((a, b) => b.n - a.n);
+  return scored[0].n > 0 && scored[0].n > scored[1].n ? scored[0].id : null;
 }
 
 export type UrlDecision =
@@ -113,15 +125,26 @@ export type UrlDecision =
   | { kind: 'conflict'; storeIds: string[]; urls: string[] }
   | { kind: 'none' };
 
-/** One store when every recognised landing URL points at it. `allowed` limits candidate stores. */
-export function decideStoreByUrls(urls: string[], index: Map<string, string>, allowed?: Set<string>): UrlDecision {
+/**
+ * One store when every recognised landing URL points at it. `allowed` limits
+ * candidate stores (those whose people can open the ad account); `preference`
+ * (mappings per store) picks between two rows of the same storefront.
+ */
+export function decideStoreByUrls(
+  urls: string[],
+  index: Map<string, string[]>,
+  allowed?: Set<string>,
+  preference?: Map<string, number>
+): UrlDecision {
   const hits = new Map<string, string>();
   for (const u of urls) {
     const h = normalizeHost(u);
     if (!h || NON_STORE_HOST.test(h)) continue;
-    const sid = storeForHost(h, index);
-    if (!sid || (allowed && !allowed.has(sid))) continue;
-    if (!hits.has(sid)) hits.set(sid, u);
+    const candidates = storeForHost(h, index).filter(id => !allowed || allowed.has(id));
+    if (candidates.length === 0) continue;
+    const sid = pickPreferred(candidates, preference);
+    // Still several rows for this storefront: surface it as a conflict.
+    for (const id of sid ? [sid] : candidates) if (!hits.has(id)) hits.set(id, u);
   }
   if (hits.size === 1) {
     const [[storeId, url]] = [...hits];
@@ -386,6 +409,13 @@ async function run(opts: { ownerId?: string; refreshDomains?: boolean }): Promis
   ]);
   const existingById = new Map(existing.map(e => [e.campaignId, e]));
   const skipped = new Set(skips.map(s => s.campaignId));
+  // Mappings per store row, to choose between two rows of the same storefront.
+  const preference = new Map<string, number>();
+  for (const g of await prisma.campaignStoreMapping.groupBy({
+    by: ['storeId'],
+    where: { storeId: { in: allStores.map(s => s.id) } },
+    _count: { _all: true }
+  })) preference.set(g.storeId, g._count._all);
 
   // Decide by URL; collect the rest for the utm_campaign fallback.
   const decided = new Map<string, { storeId: string; via: 'auto_url' | 'auto_utm'; matchedOn: string }>();
@@ -393,7 +423,7 @@ async function run(opts: { ownerId?: string; refreshDomains?: boolean }): Promis
   for (const c of campaigns.values()) {
     const allowed = accountStores.get(c.accountId);
     if (!allowed?.size) continue;
-    const d = decideStoreByUrls([...c.urls], index, allowed);
+    const d = decideStoreByUrls([...c.urls], index, allowed, preference);
     if (d.kind === 'match') decided.set(c.campaignId, { storeId: d.storeId, via: 'auto_url', matchedOn: d.url });
     else if (d.kind === 'conflict') {
       result.conflicts.push({
