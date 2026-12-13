@@ -34,7 +34,7 @@ export interface LoadedDays {
 /** One row per day of the range (zeros where nothing was recorded), fees masked unless allowed. */
 export async function loadDays(store: ResolvedStore, range: DayRange): Promise<LoadedDays> {
   const { snapshots, today } = await getDailyRange(
-    store.userId, store.storeId, range.fromCal, range.toCal, range.tzOffsetMinutes
+    store.userId, store.storeId, range.fromCal, range.toCal, range.tz
   );
   const rows = seesFees(store) ? snapshots : maskPaymentFees(snapshots);
   const byDay = new Map<string, DayPL>();

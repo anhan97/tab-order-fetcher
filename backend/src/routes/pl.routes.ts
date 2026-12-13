@@ -5,7 +5,6 @@ import {
   computeAndSaveForDate,
   recomputeRange,
   getDailyRange,
-  parseTzOffsetMinutes,
   localCalendarDateUTC,
   getTodayLive,
   invalidateTodayCache,
@@ -22,6 +21,7 @@ import { canSeeFees, feesFor } from '../lib/fee-visibility';
 import { fetchGrantedScopes } from '../services/shopify.service';
 import { decryptToken } from '../lib/token-crypto';
 import { requireAuth, requireActive } from '../middleware/require-auth';
+import { STORE_TZ, tzOffsetAt } from '../lib/store-tz';
 
 const router = Router();
 const prisma = new PrismaClient();
@@ -47,8 +47,11 @@ function parseDate(s: any, fallback?: Date): Date {
   return d;
 }
 
-function readTz(req: any): number {
-  return parseTzOffsetMinutes(req.query?.tz ?? req.body?.tz ?? req.headers['x-tz']);
+// One system timezone (lib/store-tz STORE_TZ) for every P&L day. The browser's
+// X-Tz / ?tz= is ignored on purpose: a day computed in another zone would not
+// line up with the stored snapshots it is merged with.
+function readTz(_req: any): string {
+  return STORE_TZ;
 }
 
 // GET /api/pl/whoami → returns { userId, storeId, storeDomain } resolved from headers
@@ -175,7 +178,7 @@ router.get('/daily', async (req, res) => {
     const { snapshots, today } = await getDailyRange(
       userId, storeId, localCalendarDateUTC(from, tz), localCalendarDateUTC(to, tz), tz
     );
-    res.json({ snapshots, tzOffsetMinutes: tz, today });
+    res.json({ snapshots, tz, tzOffsetMinutes: tzOffsetAt(tz), today });
   } catch (e: any) {
     res.status(500).json({ error: e?.message || 'Internal error' });
   }
@@ -191,7 +194,7 @@ router.get('/today', async (req, res) => {
     const { userId, storeId } = req.resolved!;
     const tz = readTz(req);
     const result = await getTodayLive(userId, storeId, tz);
-    res.json({ ...result, tzOffsetMinutes: tz });
+    res.json({ ...result, tz, tzOffsetMinutes: tzOffsetAt(tz) });
   } catch (e: any) {
     res.status(500).json({ error: e?.message || 'Internal error' });
   }
@@ -357,7 +360,7 @@ router.post('/finalize-yesterday', requireStoreCapability('sync'), async (req, r
     const { userId, storeId } = req.resolved!;
     const tz = readTz(req);
     const breakdown = await finalizeYesterday(userId, storeId, tz);
-    res.json({ ...breakdown, tzOffsetMinutes: tz });
+    res.json({ ...breakdown, tz, tzOffsetMinutes: tzOffsetAt(tz) });
   } catch (e: any) {
     res.status(500).json({ error: e?.message || 'Internal error' });
   }
@@ -370,7 +373,7 @@ router.get('/preview', async (req, res) => {
     const tz = readTz(req);
     const date = parseDate(req.query.date, new Date());
     const breakdown = await aggregateForDate(userId, storeId, date, tz);
-    res.json({ ...breakdown, tzOffsetMinutes: tz });
+    res.json({ ...breakdown, tz, tzOffsetMinutes: tzOffsetAt(tz) });
   } catch (e: any) {
     res.status(500).json({ error: e?.message || 'Internal error' });
   }
@@ -386,7 +389,7 @@ router.post('/recompute', requireStoreCapability('sync'), async (req, res) => {
     const toDate = parseDate(to, new Date());
     const result = await recomputeRange(userId, storeId, fromDate, toDate, tz);
     invalidateTodayCache(userId, storeId);
-    res.json({ ...result, tzOffsetMinutes: tz });
+    res.json({ ...result, tz, tzOffsetMinutes: tzOffsetAt(tz) });
   } catch (e: any) {
     res.status(500).json({ error: e?.message || 'Internal error' });
   }

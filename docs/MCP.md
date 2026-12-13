@@ -48,6 +48,8 @@ File cấu hình MCP (`.mcp.json` hoặc `--mcp-config`):
 | `get_ad_performance` | Campaign Facebook đã map vào store: spend, CTR, CPC, CPM, purchase / ROAS theo Meta, cộng đơn và doanh thu thật của store theo `utm_campaign` |
 | `get_costs` | Từng khoản chi trên doanh thu, operating cost theo nhóm, sản phẩm thiếu giá vốn, phí theo cổng thanh toán |
 
+Mọi ngày tính theo giờ Los Angeles (`America/Los_Angeles`, timezone chung của hệ thống, xem `docs/TIMEZONE-AND-AUTOMAP.md`).
+
 Khoảng ngày: `range` (`today`, `yesterday`, `last_7d`, `last_14d`, `last_30d`, `last_90d`, `this_week`, `last_week`, `mtd`, `last_month`, `ytd`) hoặc `from` / `to` dạng `YYYY-MM-DD`. Mặc định 7 ngày gần nhất.
 
 Độ mới: hôm nay tính live (cache 5 phút), 3 ngày gần nhất tính lại mỗi lần gọi (Facebook còn cập nhật spend), ngày cũ hơn đọc snapshot.
@@ -56,7 +58,6 @@ Khoảng ngày: `range` (`today`, `yesterday`, `last_7d`, `last_14d`, `last_30d`
 
 | Biến | Mặc định | Ý nghĩa |
 |---|---|---|
-| `MCP_DEFAULT_TZ` | `America/Los_Angeles` | Timezone quyết định "hôm nay" khi agent không truyền `tz`. Mặc định giống Dashboard (`DEFAULT_TZ` gửi qua `X-Tz`) để hôm nay và 3 ngày gần nhất khớp. Ngày cũ hơn là snapshot do scheduler tính theo `PL_DEFAULT_TZ` (mặc định `Etc/GMT+6`). |
 | `MCP_RATE_LIMIT_PER_MIN` | `120` | Số lần gọi tối đa mỗi phút cho một token |
 
 ## Kỹ thuật

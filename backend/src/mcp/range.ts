@@ -4,7 +4,7 @@
  * the local Y/M/D), the same keys DailyPLSnapshot and getDailyRange use.
  */
 import { z } from 'zod';
-import { localCalendarDateUTC, parseTzOffsetMinutes } from '../services/daily-pl.service';
+import { localDay as localDayCal, localDayBounds, tzOffsetAt, type TzLike } from '../lib/store-tz';
 import { ToolError } from './protocol';
 
 export const RANGE_PRESETS = [
@@ -19,8 +19,7 @@ const YMD = /^\d{4}-\d{2}-\d{2}$/;
 export const rangeArgs = {
   range: z.enum(RANGE_PRESETS).optional(),
   from: z.string().regex(YMD, 'use YYYY-MM-DD').optional(),
-  to: z.string().regex(YMD, 'use YYYY-MM-DD').optional(),
-  tz: z.string().min(1).max(64).optional()
+  to: z.string().regex(YMD, 'use YYYY-MM-DD').optional()
 };
 
 /** JSON Schema properties matching rangeArgs, for tools/list. */
@@ -31,11 +30,7 @@ export const rangeSchema = {
     description: 'Preset range in the store timezone, ending today unless named otherwise (last_7d = the last 7 days including today). Takes precedence over from/to.'
   },
   from: { type: 'string', description: 'First day, YYYY-MM-DD (store timezone). Default: 6 days before `to`.' },
-  to: { type: 'string', description: 'Last day, inclusive, YYYY-MM-DD. Default: today.' },
-  tz: {
-    type: 'string',
-    description: 'Timezone deciding what "today" is, e.g. "America/Los_Angeles", "GMT+7". Default: the store timezone the Dashboard uses; leave unset unless asked.'
-  }
+  to: { type: 'string', description: 'Last day, inclusive, YYYY-MM-DD. Default: today.' }
 } as const;
 
 export interface DayRange {
@@ -82,11 +77,12 @@ function presetBounds(preset: RangePreset, today: Date): [Date, Date] {
   }
 }
 
-export function buildRange(fromCal: Date, toCal: Date, tz: string, tzOffsetMinutes: number, today: Date): DayRange {
+export function buildRange(fromCal: Date, toCal: Date, tz: string, today: Date): DayRange {
   const days = Math.round((toCal.getTime() - fromCal.getTime()) / DAY_MS) + 1;
-  // Local midnight = UTC midnight + offset ("minutes behind UTC", GMT-6 = 360).
-  const start = new Date(fromCal.getTime() + tzOffsetMinutes * 60_000);
-  const end = new Date(toCal.getTime() + DAY_MS + tzOffsetMinutes * 60_000);
+  // Bounds are local midnights, resolved per date (DST-aware).
+  const start = localDayBounds(fromCal, tz).start;
+  const end = localDayBounds(toCal, tz).end;
+  const tzOffsetMinutes = tzOffsetAt(tz, localDayBounds(today, tz).start);
   return {
     from: key(fromCal), to: key(toCal), fromCal, toCal, days,
     today: key(today),
@@ -96,14 +92,12 @@ export function buildRange(fromCal: Date, toCal: Date, tz: string, tzOffsetMinut
 }
 
 export function resolveRange(
-  args: { range?: RangePreset; from?: string; to?: string; tz?: string },
-  defaultTz: string,
+  args: { range?: RangePreset; from?: string; to?: string },
+  tz: string,
   now: Date,
   maxDays: number
 ): DayRange {
-  const tz = args.tz || defaultTz;
-  const tzOffsetMinutes = parseTzOffsetMinutes(tz);
-  const today = localCalendarDateUTC(now, tzOffsetMinutes);
+  const today = localDayCal(now, tz);
   let fromCal: Date;
   let toCal: Date;
   if (args.range) {
@@ -113,7 +107,7 @@ export function resolveRange(
     fromCal = args.from ? ymd(args.from) : addDays(toCal, -6);
   }
   if (fromCal.getTime() > toCal.getTime()) throw new ToolError(`from (${key(fromCal)}) is after to (${key(toCal)})`);
-  const r = buildRange(fromCal, toCal, tz, tzOffsetMinutes, today);
+  const r = buildRange(fromCal, toCal, tz, today);
   if (r.days > maxDays) throw new ToolError(`Range is ${r.days} days; this tool allows at most ${maxDays}. Narrow it or group by week/month.`);
   return r;
 }
@@ -132,5 +126,4 @@ export function eachDay(r: DayRange): string[] {
 }
 
 /** The store-local calendar day of an instant, YYYY-MM-DD. */
-export const localDay = (instant: Date, tzOffsetMinutes: number) =>
-  key(localCalendarDateUTC(instant, tzOffsetMinutes));
+export const localDay = (instant: Date, tz: TzLike) => key(localDayCal(instant, tz));

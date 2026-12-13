@@ -11,21 +11,24 @@ import { matchStore } from '../src/mcp/context';
 import { generateApiToken, hashApiToken, looksLikeApiToken, apiTokenRejection, API_TOKEN_PREFIX } from '../src/lib/api-token';
 import type { DayPL } from '../src/lib/ecom-metrics';
 
-// 2026-12-12 03:00 UTC = 2026-12-11 21:00 in GMT-6.
+// 2026-12-12 03:00 UTC = 2026-12-11 19:00 in Los Angeles (PST, UTC−8).
 const NOW = new Date('2026-12-12T03:00:00Z');
-const TZ = 'Etc/GMT+6'; // GMT-6 → offset 360
+const TZ = 'America/Los_Angeles';
 
 describe('resolveRange', () => {
   it('"today" is the store-local day, bounded by local midnights', () => {
     const r = resolveRange({ range: 'today' }, TZ, NOW, 400);
     expect([r.from, r.to, r.days, r.today, r.includesToday]).toEqual(['2026-12-11', '2026-12-11', 1, '2026-12-11', true]);
-    expect(r.tzOffsetMinutes).toBe(360);
-    expect(r.start.toISOString()).toBe('2026-12-11T06:00:00.000Z');
-    expect(r.end.toISOString()).toBe('2026-12-12T06:00:00.000Z');
+    expect(r.tzOffsetMinutes).toBe(480);
+    expect(r.start.toISOString()).toBe('2026-12-11T08:00:00.000Z');
+    expect(r.end.toISOString()).toBe('2026-12-12T08:00:00.000Z');
   });
 
-  it('a tz argument moves "today"', () => {
-    expect(resolveRange({ range: 'today', tz: 'GMT+7' }, TZ, NOW, 400).from).toBe('2026-12-12');
+  it('bounds follow daylight saving per day', () => {
+    // US DST starts 2026-03-08: the range starts at PST midnight, ends at PDT midnight.
+    const r = resolveRange({ from: '2026-03-07', to: '2026-03-08' }, TZ, NOW, 400);
+    expect(r.start.toISOString()).toBe('2026-03-07T08:00:00.000Z');
+    expect(r.end.toISOString()).toBe('2026-03-09T07:00:00.000Z');
   });
 
   it.each([
@@ -71,7 +74,7 @@ describe('comparisonRange', () => {
   });
   it('custom needs both bounds', () => {
     expect(() => comparisonRange(cur, 'custom', { from: '2026-01-01' })).toThrow(/againstFrom/);
-    const p = comparisonRange(cur, 'custom', { from: '2026-01-01', to: '2026-01-07' }, TZ, NOW);
+    const p = comparisonRange(cur, 'custom', { from: '2026-01-01', to: '2026-01-07' }, NOW);
     expect([p.from, p.to]).toEqual(['2026-01-01', '2026-01-07']);
   });
 });
@@ -131,10 +134,10 @@ describe('P&L presentation', () => {
 
 describe('order helpers', () => {
   it('cancelled the same local day is excluded, later cancellations are not', () => {
-    const p = new Date('2026-12-11T07:00:00Z'); // 01:00 local (GMT-6)
-    expect(cancelledSameDay({ processedAt: p, cancelledAt: new Date('2026-12-12T05:00:00Z') }, 360)).toBe(true); // 23:00 local same day
-    expect(cancelledSameDay({ processedAt: p, cancelledAt: new Date('2026-12-12T07:00:00Z') }, 360)).toBe(false);
-    expect(cancelledSameDay({ processedAt: p, cancelledAt: null }, 360)).toBe(false);
+    const p = new Date('2026-12-11T09:00:00Z'); // 01:00 PST
+    expect(cancelledSameDay({ processedAt: p, cancelledAt: new Date('2026-12-12T07:00:00Z') }, TZ)).toBe(true); // 23:00 PST same day
+    expect(cancelledSameDay({ processedAt: p, cancelledAt: new Date('2026-12-12T09:00:00Z') }, TZ)).toBe(false);
+    expect(cancelledSameDay({ processedAt: p, cancelledAt: null }, TZ)).toBe(false);
   });
 
   it('topBy groups, sorts by orders and computes share', () => {

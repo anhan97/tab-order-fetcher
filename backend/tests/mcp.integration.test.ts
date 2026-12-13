@@ -164,7 +164,7 @@ afterAll(async () => {
   await db?.$disconnect();
 });
 
-const RANGE = { from: '2026-03-02', to: '2026-03-04', tz: 'UTC' };
+const RANGE = { from: '2026-03-02', to: '2026-03-04' };
 
 describe('API tokens', () => {
   maybe()('are created through /api/api-tokens and shown once', async () => {
@@ -248,7 +248,7 @@ describe('tools', () => {
   });
 
   maybe()('compare_periods reports the change', async () => {
-    const r = await tool(ownerToken, 'compare_periods', { store: DOMAIN_A, from: '2026-03-04', to: '2026-03-04', tz: 'UTC' });
+    const r = await tool(ownerToken, 'compare_periods', { store: DOMAIN_A, from: '2026-03-04', to: '2026-03-04' });
     expect(r.comparison.range.from).toBe('2026-03-03');
     expect(r.change.revenue).toEqual({ current: 800, previous: 500, delta: 300, deltaPct: 60 });
   });

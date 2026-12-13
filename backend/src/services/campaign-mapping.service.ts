@@ -32,6 +32,9 @@ export interface CampaignWithMapping {
   objective: string | null;
   storeId: string | null;
   storeDomain: string | null;
+  /** 'manual' | 'auto_url' | 'auto_utm' when mapped. */
+  mappingSource?: string | null;
+  matchedOn?: string | null;
 }
 
 /**
@@ -84,16 +87,16 @@ export async function listCampaignsForUser(userId: string): Promise<CampaignWith
   // 3. Decorate with existing mappings.
   if (out.length === 0) return out;
   const ids = out.map(c => c.campaignId);
-  const mappings = await prisma.$queryRaw<Array<{ campaignId: string; storeId: string; storeDomain: string }>>`
-    SELECT m."campaignId", m."storeId", s."storeDomain"
+  const mappings = await prisma.$queryRaw<Array<{ campaignId: string; storeId: string; storeDomain: string; source: string; matchedOn: string | null }>>`
+    SELECT m."campaignId", m."storeId", s."storeDomain", m."source", m."matchedOn"
     FROM "CampaignStoreMapping" m
     JOIN "ShopifyStore" s ON s."id" = m."storeId"
     WHERE m."userId" = ${userId} AND m."campaignId" = ANY(${ids}::text[])
   `;
-  const byId = new Map(mappings.map(m => [m.campaignId, { storeId: m.storeId, storeDomain: m.storeDomain }]));
+  const byId = new Map(mappings.map(m => [m.campaignId, m]));
   for (const c of out) {
     const m = byId.get(c.campaignId);
-    if (m) { c.storeId = m.storeId; c.storeDomain = m.storeDomain; }
+    if (m) { c.storeId = m.storeId; c.storeDomain = m.storeDomain; c.mappingSource = m.source; c.matchedOn = m.matchedOn; }
   }
   return out;
 }
@@ -111,9 +114,12 @@ export async function setMapping(input: {
       DELETE FROM "CampaignStoreMapping"
       WHERE "userId" = ${input.userId} AND "campaignId" = ${input.campaignId}
     `;
+    // Taken off by hand: the auto-mapper must not put it back.
+    await markAutoMapSkip(prisma, input.userId, [input.campaignId]);
     return;
   }
 
+  await clearAutoMapSkip(prisma, [input.campaignId]);
   const id = crypto.randomUUID();
   await prisma.$executeRaw`
     INSERT INTO "CampaignStoreMapping"
@@ -125,6 +131,9 @@ export async function setMapping(input: {
       "accountId"    = EXCLUDED."accountId",
       "userId"       = EXCLUDED."userId",
       "storeId"      = EXCLUDED."storeId",
+      -- Picked by hand now: an auto row moved to another store becomes manual.
+      "source"       = CASE WHEN "CampaignStoreMapping"."storeId" = EXCLUDED."storeId" THEN "CampaignStoreMapping"."source" ELSE 'manual' END,
+      "matchedOn"    = CASE WHEN "CampaignStoreMapping"."storeId" = EXCLUDED."storeId" THEN "CampaignStoreMapping"."matchedOn" ELSE NULL END,
       "updatedAt"    = NOW()
   `;
 }
@@ -158,6 +167,23 @@ export async function bulkAssignByPattern(
     mapped: matched.length,
     previewNames: matched.slice(0, 10).map(c => c.campaignName)
   };
+}
+
+type Db = Pick<PrismaClient, '$executeRaw'>;
+
+/** Remember campaigns a user took off a store so the auto-mapper leaves them alone. */
+export async function markAutoMapSkip(db: Db, userId: string, campaignIds: string[]): Promise<void> {
+  for (const id of campaignIds) {
+    await db.$executeRaw`
+      INSERT INTO "CampaignAutoMapSkip" ("campaignId", "userId") VALUES (${id}, ${userId})
+      ON CONFLICT ("campaignId") DO UPDATE SET "userId" = EXCLUDED."userId", "createdAt" = NOW()
+    `;
+  }
+}
+
+export async function clearAutoMapSkip(db: Db, campaignIds: string[]): Promise<void> {
+  if (campaignIds.length === 0) return;
+  await db.$executeRaw`DELETE FROM "CampaignAutoMapSkip" WHERE "campaignId" = ANY(${campaignIds}::text[])`;
 }
 
 function escapeRegex(s: string): string {
@@ -282,7 +308,9 @@ export async function saveCampaignsForStore(input: {
           AND "campaignId" = ANY(${ids}::text[])
       `;
       removed = Number(result);
+      await markAutoMapSkip(tx, userId, ids);
     }
+    if (incomingIds.length > 0) await clearAutoMapSkip(tx, incomingIds);
 
     // 2. Upsert: each incoming campaign → store. ON CONFLICT updates so we
     //    can transfer from another store without a separate DELETE.
@@ -303,6 +331,8 @@ export async function saveCampaignsForStore(input: {
           "accountId"    = EXCLUDED."accountId",
           "userId"       = EXCLUDED."userId",
           "storeId"      = EXCLUDED."storeId",
+          "source"       = CASE WHEN "CampaignStoreMapping"."storeId" = EXCLUDED."storeId" THEN "CampaignStoreMapping"."source" ELSE 'manual' END,
+          "matchedOn"    = CASE WHEN "CampaignStoreMapping"."storeId" = EXCLUDED."storeId" THEN "CampaignStoreMapping"."matchedOn" ELSE NULL END,
           "updatedAt"    = NOW()
       `;
 
@@ -500,7 +530,8 @@ export interface StoreFbMetrics {
 export async function computeStoreFbMetricsForDay(
   userId: string,
   storeId: string,
-  date: Date
+  date: Date,
+  options: { fetchMissing?: boolean } = {}
 ): Promise<StoreFbMetrics> {
   const empty: StoreFbMetrics = {
     spend: 0, impressions: 0, clicks: 0, linkClicks: 0, purchases: 0, purchaseValue: 0
@@ -531,7 +562,9 @@ export async function computeStoreFbMetricsForDay(
   // ── Cold-start safety net: nothing in DB for this (store, day). Sync
   // each mapped account for that day on-demand, then re-read. Keeps the
   // first ever request after deploy / migration from showing $0 while
-  // the background scheduler hasn't fired yet.
+  // the background scheduler hasn't fired yet. Bulk rebuilds (timezone
+  // recompute) pass fetchMissing=false: database only.
+  if (options.fetchMissing === false) return empty;
   const accountIds = Array.from(new Set(mapped.map(m => m.accountId)));
   const dateKey = date.toISOString().slice(0, 10);
   const logKey = `cold-start:${userId}:${storeId}:${dateKey}`;
@@ -561,9 +594,10 @@ export async function computeStoreFbMetricsForDay(
 export async function computeStoreFbSpendForDay(
   userId: string,
   storeId: string,
-  date: Date
+  date: Date,
+  options: { fetchMissing?: boolean } = {}
 ): Promise<number> {
-  const m = await computeStoreFbMetricsForDay(userId, storeId, date);
+  const m = await computeStoreFbMetricsForDay(userId, storeId, date, options);
   if (m.spend > 0) return m.spend;
 
   // Final fallback: very old days where FbCampaignDailyMetric was never

@@ -10,14 +10,12 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import { verifyApiToken, type ApiTokenPrincipal } from '../lib/api-token';
 import { handleMcpPost } from '../mcp/protocol';
 import { STORE_TOOLS, SERVER_INFO } from '../mcp/tools';
+import { STORE_TZ } from '../lib/store-tz';
 
 const router = Router();
 
-/**
- * The Dashboard's default timezone (src/utils/dateUtils DEFAULT_TZ, sent as
- * X-Tz), so "today" and the live last 3 days match what the merchant sees.
- */
-export const MCP_DEFAULT_TZ = process.env.MCP_DEFAULT_TZ || 'America/Los_Angeles';
+/** Days are counted in the one system timezone, like every P&L day. */
+export const MCP_DEFAULT_TZ = STORE_TZ;
 
 // Per-token budget: an agent loop gone wrong should not hammer the database.
 const WINDOW_MS = 60_000;

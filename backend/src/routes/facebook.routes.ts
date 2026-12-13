@@ -42,6 +42,28 @@ const router = express.Router();
  * adminOnly: global FB plumbing (app config, the system-token pool, BM sync,
  * the raw Graph proxy). These used to answer anyone, signed in or not.
  */
+import { autoMapCampaigns, lastAutoMapResult, normalizeHost, type AutoMapResult } from '../services/campaign-automap.service';
+
+/** An auto-map run reduced to the stores of one owner. */
+function scopeAutoMapResult(r: AutoMapResult | null, stores: Array<{ id: string; storeDomain: string }>) {
+  if (!r) return null;
+  const ids = new Set(stores.map(s => s.id));
+  const domains = new Set(stores.map(s => s.storeDomain));
+  return {
+    ranAt: r.ranAt,
+    campaignsSeen: r.campaignsSeen,
+    accounts: r.accounts,
+    mapped: r.mapped.filter(c => ids.has(c.storeId)),
+    moved: r.moved.filter(c => ids.has(c.storeId)),
+    conflicts: r.conflicts.filter(c => c.storeDomains.some(d => domains.has(d))),
+    alreadyMapped: r.alreadyMapped,
+    keptManual: r.keptManual,
+    skippedByUser: r.skippedByUser,
+    unmatched: r.unmatched,
+    errors: r.errors.slice(0, 10)
+  };
+}
+
 const fbView = [resolveStoreAny, requireStoreCapability('facebook.view')];
 const fbManage = [resolveStoreAny, requireStoreCapability('facebook.manage')];
 const adminOnly = [requireAuth, requireRole(['admin'])];
@@ -1184,16 +1206,16 @@ router.post('/campaigns/bridge', ...fbManage, async (req, res) => {
   // Decorate with current store mappings (same as Adlux path).
   if (out.length > 0) {
     const ids = out.map(c => c.campaignId);
-    const mappings = await prismaForRoutes.$queryRaw<Array<{ campaignId: string; storeId: string; storeDomain: string }>>`
-      SELECT m."campaignId", m."storeId", s."storeDomain"
+    const mappings = await prismaForRoutes.$queryRaw<Array<{ campaignId: string; storeId: string; storeDomain: string; source: string; matchedOn: string | null }>>`
+      SELECT m."campaignId", m."storeId", s."storeDomain", m."source", m."matchedOn"
       FROM "CampaignStoreMapping" m
       JOIN "ShopifyStore" s ON s."id" = m."storeId"
       WHERE m."userId" = ${req.resolved.userId} AND m."campaignId" = ANY(${ids}::text[])
     `;
-    const byId = new Map(mappings.map(m => [m.campaignId, { storeId: m.storeId, storeDomain: m.storeDomain }]));
+    const byId = new Map(mappings.map(m => [m.campaignId, m]));
     for (const c of out) {
       const m = byId.get(c.campaignId);
-      if (m) { c.storeId = m.storeId; c.storeDomain = m.storeDomain; }
+      if (m) { c.storeId = m.storeId; c.storeDomain = m.storeDomain; c.mappingSource = m.source; c.matchedOn = m.matchedOn; }
     }
   }
 
@@ -1249,6 +1271,53 @@ router.post('/campaign-mapping/save-for-store', ...fbManage, async (req, res) =>
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
+});
+
+// ─── Auto-mapping by ad landing URL ─────────────────────────────────────────
+
+/** What the auto-mapper did last for this owner's stores, plus each store's matched domains. */
+router.get('/campaign-mapping/auto', ...fbView, async (req, res) => {
+  if (!req.resolved?.userId) return res.status(401).json({ error: 'unauthenticated' });
+  try {
+    const stores = await prismaForRoutes.shopifyStore.findMany({
+      where: { userId: req.resolved.userId, isActive: true },
+      select: { id: true, storeDomain: true, name: true, domains: true, extraDomains: true, domainsCheckedAt: true }
+    });
+    res.json({ stores, last: scopeAutoMapResult(lastAutoMapResult(), stores) });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/** Run the auto-mapper now over this owner's stores (re-reading their domains from Shopify). */
+router.post('/campaign-mapping/auto', ...fbManage, async (req, res) => {
+  if (!req.resolved?.userId) return res.status(401).json({ error: 'unauthenticated' });
+  try {
+    const result = await autoMapCampaigns({ ownerId: req.resolved.userId, refreshDomains: true });
+    const stores = await prismaForRoutes.shopifyStore.findMany({
+      where: { userId: req.resolved.userId, isActive: true },
+      select: { id: true, storeDomain: true, name: true, domains: true, extraDomains: true, domainsCheckedAt: true }
+    });
+    res.json({ stores, last: scopeAutoMapResult(result, stores) });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/** Extra hostnames for a store (old or secondary domains ads still link to). */
+router.put('/campaign-mapping/store-domains', ...fbManage, async (req, res) => {
+  if (!req.resolved?.userId) return res.status(401).json({ error: 'unauthenticated' });
+  const { storeId, extraDomains } = req.body || {};
+  if (!storeId || !Array.isArray(extraDomains)) return res.status(400).json({ error: 'storeId + extraDomains[] required' });
+  const hosts = [...new Set(extraDomains.map(normalizeHost).filter((h): h is string => !!h))].slice(0, 20);
+  const store = await prismaForRoutes.shopifyStore.findFirst({ where: { id: String(storeId), userId: req.resolved.userId } });
+  if (!store) return res.status(404).json({ error: 'Store not found' });
+  const updated = await prismaForRoutes.shopifyStore.update({
+    where: { id: store.id },
+    data: { extraDomains: hosts },
+    select: { id: true, storeDomain: true, name: true, domains: true, extraDomains: true, domainsCheckedAt: true }
+  });
+  res.json({ store: updated });
 });
 
 /** Bulk-map every campaign whose name matches the given pattern. */

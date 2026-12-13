@@ -189,6 +189,13 @@ model ShopifyStore {
   accessToken            String
   name                   String?
   isActive               Boolean   @default(true)
+  // Hostnames the storefront answers on (myshopify + primary custom domain),
+  // read from Shopify shop.json at most once a day. The campaign auto-mapper
+  // matches ad landing URLs against these plus extraDomains.
+  domains                String[]  @default([])
+  domainsCheckedAt       DateTime?
+  // Extra hostnames typed in by hand (e.g. an old domain ads still point to).
+  extraDomains           String[]  @default([])
   // Default supplier/shipping company used when an order has no fulfillment
   // tracking yet — falls back to this for COGS estimation.
   defaultShippingCompany String?
@@ -519,6 +526,9 @@ model DailyPLSnapshot {
 
   computedAt  DateTime @default(now())
   isFinalized Boolean  @default(false)
+  // Timezone the day's bounds were computed in (lib/store-tz STORE_TZ). Rows
+  // from before the switch are null and get recomputed once at startup.
+  tz          String?
 
   user  User         @relation(fields: [userId], references: [id])
   store ShopifyStore @relation(fields: [storeId], references: [id])
@@ -857,6 +867,16 @@ model UserFacebookConnection {
 // Maps FB campaigns to Shopify stores so 1 ad account serving multiple
 // stores can attribute daily spend correctly. P&L per store sums spend
 // from all campaigns mapped to that store.
+// Campaigns a user took off a store by hand: the auto-mapper leaves them
+// unmapped. Mapping the campaign again by hand removes the row.
+model CampaignAutoMapSkip {
+  campaignId String   @id
+  userId     String
+  createdAt  DateTime @default(now())
+
+  @@index([userId])
+}
+
 model CampaignStoreMapping {
   id           String   @id @default(uuid())
   campaignId   String   @unique
@@ -864,6 +884,12 @@ model CampaignStoreMapping {
   accountId    String // FB ad account id (no 'act_' prefix)
   userId       String
   storeId      String
+  // 'manual' (Mapping tab) or set by the auto-mapper: 'auto_url' (an ad's
+  // landing URL is on the store's domain) / 'auto_utm' (store orders carry
+  // the campaign in utm_campaign). The auto-mapper never touches 'manual' rows.
+  source       String   @default("manual")
+  // What the auto-mapper matched on (landing URL or "utm_campaign=…").
+  matchedOn    String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 

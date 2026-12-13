@@ -27,6 +27,8 @@ import { startOrderSyncScheduler } from './src/jobs/order-sync-scheduler';
 import { startFbTokenRefreshScheduler } from './src/jobs/fb-token-refresh';
 import { startFbMetricsScheduler } from './src/jobs/fb-metrics-scheduler';
 import { startAdAccountAlertScheduler } from './src/jobs/ad-account-alert-scheduler';
+import { startTimezoneRecompute } from './src/jobs/pl-timezone-recompute';
+import { startCampaignAutoMapScheduler } from './src/jobs/campaign-automap-scheduler';
 import config from './src/config/app';
 
 const app = express();
@@ -107,6 +109,7 @@ app.listen(port, () => {
   console.log('CORS enabled for origin:', process.env.FRONTEND_URL || 'http://localhost:8080');
   if (process.env.PL_SCHEDULER_DISABLED !== '1') {
     startPLScheduler();
+    startTimezoneRecompute();
   }
   // startAdluxScheduler() — retired with the System User mode rollback.
   startFbTokenRefreshScheduler();
@@ -115,4 +118,5 @@ app.listen(port, () => {
   }
   startOrderSyncScheduler();
   startAdAccountAlertScheduler();
+  startCampaignAutoMapScheduler();
 });

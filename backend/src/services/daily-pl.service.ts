@@ -1,5 +1,6 @@
 import { PrismaClient, Prisma } from '@prisma/client';
 import { storeHasMappings, computeStoreFbSpendForDay, computeStoreFbMetricsForDay } from './campaign-mapping.service';
+import { STORE_TZ, tzOffsetAt, localDay, localDayBounds, tzLabel, type TzLike } from '../lib/store-tz';
 
 const prisma = new PrismaClient();
 
@@ -44,7 +45,10 @@ export interface PLBreakdown {
  * in store-local tz" must pass a Date whose UTC Y/M/D match that local day —
  * use `localCalendarDateUTC(now, tz)` for that.
  */
-function dayBoundsUTC(date: Date, tzOffsetMinutes: number = 0): { start: Date; end: Date } {
+function dayBoundsUTC(date: Date, tz: TzLike = STORE_TZ): { start: Date; end: Date } {
+  // A zone name: the day runs between its two local midnights (DST-aware).
+  if (typeof tz === 'string') return localDayBounds(date, tz);
+  const tzOffsetMinutes = tz;
   const y = date.getUTCFullYear();
   const m = date.getUTCMonth();
   const d = date.getUTCDate();
@@ -59,7 +63,9 @@ function dayBoundsUTC(date: Date, tzOffsetMinutes: number = 0): { start: Date; e
  * local timezone — a Date whose UTC Y/M/D match the local Y/M/D of that
  * instant. This is what aggregateForDate / recomputeRange expect.
  */
-export function localCalendarDateUTC(instant: Date, tzOffsetMinutes: number = 0): Date {
+export function localCalendarDateUTC(instant: Date, tz: TzLike = STORE_TZ): Date {
+  if (typeof tz === 'string') return localDay(instant, tz);
+  const tzOffsetMinutes = tz;
   // local time = instant - tzOffsetMinutes (since offset is "behind UTC")
   const local = new Date(instant.getTime() - tzOffsetMinutes * 60_000);
   return new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), 0, 0, 0, 0));
@@ -86,33 +92,9 @@ export function localCalendarDateUTC(instant: Date, tzOffsetMinutes: number = 0)
  * by 7 hours.
  */
 export function parseTzOffsetMinutes(tz?: string | null): number {
-  if (!tz) return 0;
-  if (typeof tz === 'number' || /^-?\d+$/.test(tz)) return parseInt(String(tz), 10);
-  // POSIX 'Etc/GMT+N' is actually UTC-N. So +6 means west, returns 360.
-  const m = tz.match(/^Etc\/GMT([+-]?\d+)$/);
-  if (m) return parseInt(m[1], 10) * 60;
-  // Plain 'GMT-6' / 'UTC+7' style
-  const m2 = tz.match(/^(?:UTC|GMT)([+-]\d+)$/i);
-  if (m2) return -parseInt(m2[1], 10) * 60; // GMT-6 means west, returns 360
-
-  // IANA tz: ask Intl what offset it's currently producing. Catches DST.
-  try {
-    const dtf = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'shortOffset' });
-    const parts = dtf.formatToParts(new Date());
-    const tzPart = parts.find(p => p.type === 'timeZoneName')?.value || '';
-    // Format like 'GMT+7', 'GMT-08:00', 'GMT'.
-    if (tzPart === 'GMT' || tzPart === 'UTC') return 0;
-    const ianaMatch = tzPart.match(/GMT([+-])(\d{1,2})(?::(\d{2}))?/);
-    if (ianaMatch) {
-      const sign = ianaMatch[1] === '-' ? 1 : -1; // GMT+7 means UTC+7 → returns -420
-      const hours = parseInt(ianaMatch[2], 10);
-      const mins = ianaMatch[3] ? parseInt(ianaMatch[3], 10) : 0;
-      return sign * (hours * 60 + mins);
-    }
-  } catch {
-    // Unknown IANA name → fall through to 0.
-  }
-  return 0;
+  // Offset right now; day bounds use the zone name itself (localDayBounds) so
+  // DST is resolved per date, not per call.
+  return tzOffsetAt(tz, new Date());
 }
 
 const round = (n: number) => Math.round(n * 100) / 100;
@@ -125,8 +107,30 @@ const num = (v: Prisma.Decimal | number | null | undefined): number => {
  * Aggregate raw P&L numbers for a single (userId, storeId, date).
  * Pure function over already-synced DB data — does not call Shopify/FB.
  */
-export async function aggregateForDate(userId: string, storeId: string, date: Date, tzOffsetMinutes: number = 0): Promise<PLBreakdown> {
-  const { start, end } = dayBoundsUTC(date, tzOffsetMinutes);
+export interface AggregateOptions {
+  /**
+   * Fetch a day's Facebook metrics from the Graph API when none are stored
+   * (default true). The bulk timezone recompute turns it off so rebuilding
+   * months of history reads the database only.
+   */
+  fetchMissingFb?: boolean;
+  /**
+   * fbAdSpend the day's stored snapshot already had. Facebook spend is per
+   * ad-account day, so moving the store's day boundaries does not change it:
+   * when the database has no campaign rows left for an old day, the timezone
+   * recompute keeps the mapped spend it had instead of writing 0.
+   */
+  previousFbAdSpend?: number;
+}
+
+export async function aggregateForDate(
+  userId: string,
+  storeId: string,
+  date: Date,
+  tz: TzLike = STORE_TZ,
+  options: AggregateOptions = {}
+): Promise<PLBreakdown> {
+  const { start, end } = dayBoundsUTC(date, tz);
 
   // Orders processed this day (excluding ones cancelled before processing — kept simple: include if processedAt is within day)
   const orders = await prisma.order.findMany({
@@ -213,7 +217,7 @@ export async function aggregateForDate(userId: string, storeId: string, date: Da
   let fbPurchases = 0;
   let fbPurchaseValue = 0;
   if (await storeHasMappings(userId, storeId)) {
-    const m = await computeStoreFbMetricsForDay(userId, storeId, date);
+    const m = await computeStoreFbMetricsForDay(userId, storeId, date, { fetchMissing: options.fetchMissingFb !== false });
     fbAdSpend = m.spend;
     fbImpressions = m.impressions;
     fbClicks = m.clicks;
@@ -224,9 +228,10 @@ export async function aggregateForDate(userId: string, storeId: string, date: Da
     // doesn't carry full metrics), still surface the spend via the legacy path
     // so historical days remain accurate.
     if (fbAdSpend === 0) {
-      fbAdSpend = await computeStoreFbSpendForDay(userId, storeId, date);
+      fbAdSpend = await computeStoreFbSpendForDay(userId, storeId, date, { fetchMissing: options.fetchMissingFb !== false });
     }
   }
+  const mappedFbSpendMissing = fbAdSpend === 0;
 
   // Operating cost — split categories so the UI can show them separately:
   //   fb_ads    → fbAdSpend    (Facebook spend entered by hand — ADDED to
@@ -255,6 +260,11 @@ export async function aggregateForDate(userId: string, storeId: string, date: Da
     else if (c.category === 'other_ads') otherAdSpend += amt;
     else if (c.category === 'app_fee') appFees += amt;
     else operatingCost += amt;
+  }
+  if (mappedFbSpendMissing && options.previousFbAdSpend) {
+    // Keep the mapped part of the old snapshot (its total minus today's hand-entered fb_ads).
+    const manualFb = fbAdSpend;
+    fbAdSpend = Math.max(manualFb, options.previousFbAdSpend);
   }
 
   const netRevenue = grossRevenue - refunds - taxCollected;
@@ -289,10 +299,10 @@ export async function computeAndSaveForDate(
   userId: string,
   storeId: string,
   date: Date,
-  tzOffsetMinutes: number = 0,
-  options: { finalize?: boolean } = {}
+  tz: TzLike = STORE_TZ,
+  options: { finalize?: boolean } & AggregateOptions = {}
 ): Promise<PLBreakdown> {
-  const breakdown = await aggregateForDate(userId, storeId, date, tzOffsetMinutes);
+  const breakdown = await aggregateForDate(userId, storeId, date, tz, options);
 
   // Store snapshot keyed by local CALENDAR DATE (UTC midnight of Y/M/D, no
   // tz offset baked in). This way the unique constraint `(userId, storeId, date)`
@@ -309,10 +319,12 @@ export async function computeAndSaveForDate(
       date: calendarKey,
       currency: 'USD',
       isFinalized: !!options.finalize,
+      tz: tzLabel(tz),
       ...toDecimals(breakdown)
     },
     update: {
       ...toDecimals(breakdown),
+      tz: tzLabel(tz),
       ...(options.finalize ? { isFinalized: true } : {}),
       computedAt: new Date()
     }
@@ -327,7 +339,7 @@ interface TodayCacheEntry {
   computedAt: number;
   breakdown: PLBreakdown;
   date: string;       // YYYY-MM-DD local calendar marker
-  tzOffsetMinutes: number;
+  tz: string;
 }
 const TODAY_TTL_MS = 5 * 60 * 1000;
 const todayCache = new Map<string, TodayCacheEntry>();
@@ -339,18 +351,18 @@ const todayCacheKey = (userId: string, storeId: string) => `${userId}:${storeId}
  * cron tomorrow. This is called by GET /api/pl/today and merged into the
  * snapshot list when the requested range includes today.
  */
-export async function getTodayLive(userId: string, storeId: string, tzOffsetMinutes: number = 0): Promise<{
+export async function getTodayLive(userId: string, storeId: string, tz: TzLike = STORE_TZ): Promise<{
   breakdown: PLBreakdown;
   date: string;
   computedAt: string;
   ageSeconds: number;
 }> {
-  const today = localCalendarDateUTC(new Date(), tzOffsetMinutes);
+  const today = localCalendarDateUTC(new Date(), tz);
   const dateKey = today.toISOString().slice(0, 10);
   const k = todayCacheKey(userId, storeId);
   const cached = todayCache.get(k);
   const now = Date.now();
-  if (cached && cached.date === dateKey && now - cached.computedAt < TODAY_TTL_MS) {
+  if (cached && cached.date === dateKey && cached.tz === tzLabel(tz) && now - cached.computedAt < TODAY_TTL_MS) {
     return {
       breakdown: cached.breakdown,
       date: cached.date,
@@ -358,8 +370,8 @@ export async function getTodayLive(userId: string, storeId: string, tzOffsetMinu
       ageSeconds: Math.round((now - cached.computedAt) / 1000)
     };
   }
-  const breakdown = await aggregateForDate(userId, storeId, today, tzOffsetMinutes);
-  todayCache.set(k, { computedAt: now, breakdown, date: dateKey, tzOffsetMinutes });
+  const breakdown = await aggregateForDate(userId, storeId, today, tz);
+  todayCache.set(k, { computedAt: now, breakdown, date: dateKey, tz: tzLabel(tz) });
   return { breakdown, date: dateKey, computedAt: new Date(now).toISOString(), ageSeconds: 0 };
 }
 
@@ -376,12 +388,12 @@ export function invalidateTodayCache(userId: string, storeId: string): void {
 export async function finalizeYesterday(
   userId: string,
   storeId: string,
-  tzOffsetMinutes: number = 0
+  tz: TzLike = STORE_TZ
 ): Promise<PLBreakdown> {
-  const today = localCalendarDateUTC(new Date(), tzOffsetMinutes);
+  const today = localCalendarDateUTC(new Date(), tz);
   const yesterday = new Date(today.getTime() - 24 * 60 * 60 * 1000);
   invalidateTodayCache(userId, storeId);
-  return computeAndSaveForDate(userId, storeId, yesterday, tzOffsetMinutes, { finalize: true });
+  return computeAndSaveForDate(userId, storeId, yesterday, tz, { finalize: true });
 }
 
 function toDecimals(b: PLBreakdown) {
@@ -414,21 +426,28 @@ function toDecimals(b: PLBreakdown) {
  * format `2026-05-01T00:00:00Z`). For "now"-style instants from cron, callers
  * must pre-convert with `localCalendarDateUTC(new Date(), tz)`.
  */
-export async function recomputeRange(userId: string, storeId: string, fromDate: Date, toDate: Date, tzOffsetMinutes: number = 0): Promise<{ days: number }> {
+export async function recomputeRange(
+  userId: string,
+  storeId: string,
+  fromDate: Date,
+  toDate: Date,
+  tz: TzLike = STORE_TZ,
+  options: AggregateOptions = {}
+): Promise<{ days: number }> {
   // Build calendar markers from UTC fields directly — no shifting.
   const fromCal = new Date(Date.UTC(fromDate.getUTCFullYear(), fromDate.getUTCMonth(), fromDate.getUTCDate(), 0, 0, 0, 0));
   const toCal = new Date(Date.UTC(toDate.getUTCFullYear(), toDate.getUTCMonth(), toDate.getUTCDate(), 0, 0, 0, 0));
   let cursor = fromCal;
   let days = 0;
   while (cursor.getTime() <= toCal.getTime()) {
-    await computeAndSaveForDate(userId, storeId, cursor, tzOffsetMinutes);
+    await computeAndSaveForDate(userId, storeId, cursor, tz, options);
     cursor = new Date(cursor.getTime() + 24 * 60 * 60 * 1000);
     days++;
   }
   return { days };
 }
 
-export async function listSnapshots(userId: string, storeId: string, from: Date, to: Date, _tzOffsetMinutes: number = 0) {
+export async function listSnapshots(userId: string, storeId: string, from: Date, to: Date, _tz: TzLike = STORE_TZ) {
   // Snapshot.date is now a calendar marker (UTC midnight of local Y/M/D).
   // tz offset is no longer baked into the stored date, so just match on the
   // calendar markers directly.
@@ -459,7 +478,7 @@ export async function getDailyRange(
   storeId: string,
   fromCal: Date,
   toCal: Date,
-  tz: number
+  tz: TzLike = STORE_TZ
 ): Promise<{
   snapshots: any[];
   today: { breakdown: PLBreakdown; date: string; computedAt: string; ageSeconds: number } | null;

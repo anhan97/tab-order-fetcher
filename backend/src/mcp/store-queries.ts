@@ -38,8 +38,8 @@ const processedIn = (s: ResolvedStore, r: DayRange): Prisma.OrderWhereInput => (
 });
 
 /** Cancelled on the day it was processed → the P&L leaves it out. */
-export function cancelledSameDay(o: { processedAt: Date | null; cancelledAt: Date | null }, tzOffsetMinutes: number): boolean {
-  return !!(o.cancelledAt && o.processedAt && localDay(o.cancelledAt, tzOffsetMinutes) === localDay(o.processedAt, tzOffsetMinutes));
+export function cancelledSameDay(o: { processedAt: Date | null; cancelledAt: Date | null }, tz: string): boolean {
+  return !!(o.cancelledAt && o.processedAt && localDay(o.cancelledAt, tz) === localDay(o.processedAt, tz));
 }
 
 function quantile(sorted: number[], q: number): number | null {
@@ -98,7 +98,7 @@ export async function productPerformance(
   const variantCols = variantMode
     ? Prisma.raw(`MAX(li."variantId")::text AS "variantId", MAX(li."variantTitle") AS "variantTitle", 1 AS "variants"`)
     : Prisma.raw(`NULL::text AS "variantId", NULL::text AS "variantTitle", COUNT(DISTINCT li."variantId")::int AS "variants"`);
-  const tz = r.tzOffsetMinutes;
+  const tz = r.tz;
 
   const rows = await prisma.$queryRaw<ProductSqlRow[]>`
     SELECT MAX(li."productId")::text AS "productId",
@@ -119,8 +119,8 @@ export async function productPerformance(
       AND o."processedAt" < ${r.end}
       AND NOT (
         o."cancelledAt" IS NOT NULL
-        AND (o."cancelledAt" - make_interval(mins => ${tz}::int))::date
-          = (o."processedAt" - make_interval(mins => ${tz}::int))::date
+        AND ((o."cancelledAt" AT TIME ZONE 'UTC') AT TIME ZONE ${tz})::date
+          = ((o."processedAt" AT TIME ZONE 'UTC') AT TIME ZONE ${tz})::date
       )
     GROUP BY ${groupExpr}
   `;
@@ -227,7 +227,7 @@ export async function orderStats(s: ResolvedStore, r: DayRange, now: Date) {
   const loaded = await prisma.order.findMany({ where: processedIn(s, r), select: ORDER_STAT_SELECT, take: MAX_ORDERS + 1 });
   const partial = loaded.length > MAX_ORDERS;
   const all = partial ? loaded.slice(0, MAX_ORDERS) : loaded;
-  const orders = all.filter(o => !cancelledSameDay(o, r.tzOffsetMinutes));
+  const orders = all.filter(o => !cancelledSameDay(o, r.tz));
   const rev = (o: StatOrder) => num(o.totalAmount);
   const revenue = orders.reduce((t, o) => t + rev(o), 0);
 
@@ -361,7 +361,7 @@ export async function listOrders(s: ResolvedStore, r: DayRange, f: ListOrdersFil
       return {
         order: o.orderNumber,
         processedAt: o.processedAt?.toISOString() ?? null,
-        localDate: o.processedAt ? localDay(o.processedAt, r.tzOffsetMinutes) : null,
+        localDate: o.processedAt ? localDay(o.processedAt, r.tz) : null,
         total: r2(num(o.totalAmount)),
         refunded: r2(num(o.totalRefunded)),
         cancelled: !!o.cancelledAt,
@@ -496,7 +496,7 @@ export async function adPerformance(
   let utmCounted = 0;
   let utmMatched = 0;
   for (const o of utmOrders) {
-    if (cancelledSameDay(o, r.tzOffsetMinutes)) continue;
+    if (cancelledSameDay(o, r.tz)) continue;
     utmCounted++;
     const a = byKey.get((o.utmCampaign || '').trim().toLowerCase());
     if (!a) continue;
