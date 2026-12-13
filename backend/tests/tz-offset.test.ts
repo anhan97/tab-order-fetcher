@@ -47,7 +47,7 @@ describe('parseTzOffsetMinutes', () => {
   test('invalid/missing → 0', () => {
     expect(parseTzOffsetMinutes('')).toBe(0);
     expect(parseTzOffsetMinutes(null)).toBe(0);
-    expect(parseTzOffsetMinutes('America/New_York')).toBe(0); // not supported (would need IANA db)
+    expect([240, 300]).toContain(parseTzOffsetMinutes('America/New_York')); // IANA, DST-aware (EDT / EST)
   });
 });
 

@@ -13,6 +13,7 @@ import { useToast } from '@/hooks/use-toast';
 import { StatusPill } from '@/components/ui/status-pill';
 import { cn } from '@/lib/utils';
 import { storeHeaders } from '@/utils/apiClient';
+import { CampaignAutoMapCard } from '@/components/CampaignAutoMapCard';
 
 interface CampaignRow {
   campaignId: string;
@@ -24,6 +25,8 @@ interface CampaignRow {
   objective: string | null;
   storeId: string | null;          // current persisted store
   storeDomain: string | null;
+  mappingSource?: string | null;   // 'manual' | 'auto_url' | 'auto_utm'
+  matchedOn?: string | null;       // landing URL / utm the auto-mapper matched on
 }
 
 interface UserStore {
@@ -368,6 +371,11 @@ export function CampaignMappingPanel() {
   return (
     <div className="space-y-4 pb-32">  {/* extra bottom padding so sticky save bar doesn't cover content */}
 
+      <CampaignAutoMapCard
+        authHeaders={authHeaders}
+        onMapped={() => { void load(); bumpMappingVersion?.(); }}
+      />
+
       {/* Per-store TODAY's spend KPI strip — instant verification that
           mapping is producing the right number for each store. */}
       {storesWithMappings.length > 0 && (
@@ -606,6 +614,15 @@ export function CampaignMappingPanel() {
                             </Badge>
                           ) : (
                             <span className="text-xs text-slate-400">—</span>
+                          )}
+                          {(mappedHere || mappedElsewhere) && c.mappingSource && c.mappingSource !== 'manual' && (
+                            <Badge
+                              variant="secondary"
+                              className="ml-1 bg-violet-50 text-violet-700 border-violet-200"
+                              title={c.matchedOn ? `Auto-mapped: ${c.matchedOn}` : 'Auto-mapped'}
+                            >
+                              {c.mappingSource === 'auto_utm' ? 'auto · UTM' : 'auto · URL'}
+                            </Badge>
                           )}
                         </td>
                       </tr>

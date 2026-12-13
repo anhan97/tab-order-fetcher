@@ -22,6 +22,7 @@ import * as crypto from 'crypto';
 import { getAccountData } from './fb-account-data.service';
 import * as pool from './fb-system-token.service';
 import * as userToken from './fb-user-token.service';
+import { storeToday } from '../lib/store-tz';
 
 const prisma = new PrismaClient();
 
@@ -191,7 +192,9 @@ export async function syncCampaignMetricsForUser(
     return { accounts: 0, days: 0, written: 0, errors: 0 };
   }
 
-  const today = utcMidnight(new Date());
+  // The ad accounts' day (Los Angeles), not the UTC date: from 16:00 PT the
+  // UTC date is already tomorrow, which would leave today's spend frozen.
+  const today = storeToday();
   const days: Date[] = [];
   for (let i = 0; i < daysBack; i++) {
     days.push(new Date(today.getTime() - i * 24 * 60 * 60 * 1000));
@@ -225,7 +228,9 @@ export async function syncTodayForUser(userId: string): Promise<{ accounts: numb
   `;
   if (accounts.length === 0) return { accounts: 0, written: 0, errors: 0 };
 
-  const today = utcMidnight(new Date());
+  // The ad accounts' day (Los Angeles), not the UTC date: from 16:00 PT the
+  // UTC date is already tomorrow, which would leave today's spend frozen.
+  const today = storeToday();
   let written = 0;
   let errors = 0;
   for (const acc of accounts) {

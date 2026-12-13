@@ -3,7 +3,6 @@ import { useAppContext } from '@/context/AppContext';
 import { useAuth } from '@/context/AuthContext';
 import { Logo } from '@/components/Logo';
 import { Button } from '@/components/ui/button';
-import { TimezoneSelect } from '@/components/ui/timezone-select';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
     DropdownMenu,
@@ -58,9 +57,7 @@ export const Layout = () => {
         isShopifyConnected,
         isFacebookConnected,
         handleDisconnectShopify,
-        handleDisconnectFacebook,
-        timezone,
-        setTimezone
+        handleDisconnectFacebook
     } = useAppContext();
 
     const { user, stores, activeStore, setActiveStoreByDomain, logout, canInStore } = useAuth();
@@ -259,11 +256,12 @@ export const Layout = () => {
                     </div>
 
                     <div className="flex items-center space-x-3">
-                        <TimezoneSelect
-                            value={timezone}
-                            onValueChange={setTimezone}
-                            aria-label="Select timezone"
-                        />
+                        <span
+                            className="text-xs text-slate-500 border border-slate-200 rounded-md px-2 py-1"
+                            title="Every date in the app is a calendar day in Los Angeles time (America/Los_Angeles)"
+                        >
+                            Los Angeles time (PT)
+                        </span>
                         {user && (
                             <DropdownMenu>
                                 <DropdownMenuTrigger asChild>

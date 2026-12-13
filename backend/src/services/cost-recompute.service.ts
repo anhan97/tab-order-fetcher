@@ -15,8 +15,9 @@
 import { PrismaClient } from '@prisma/client';
 import { recomputeOrderCostSnapshots } from './order-sync.service';
 import {
-  computeAndSaveForDate, invalidateTodayCache, parseTzOffsetMinutes, localCalendarDateUTC
+  computeAndSaveForDate, invalidateTodayCache, localCalendarDateUTC
 } from './daily-pl.service';
+import { STORE_TZ } from '../lib/store-tz';
 
 const prisma = new PrismaClient();
 
@@ -33,7 +34,7 @@ export async function recomputeStoreCosts(storeId: string, days = RECOMPUTE_DAYS
     select: { id: true, processedAt: true }
   });
 
-  const tz = parseTzOffsetMinutes(process.env.PL_DEFAULT_TZ || 'Etc/GMT+6');
+  const tz = STORE_TZ;
   const dayKeys = new Map<number, Date>();
   for (const o of orders) {
     await recomputeOrderCostSnapshots(store.userId, storeId, o.id);

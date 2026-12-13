@@ -23,6 +23,7 @@ export const SERVER_INFO: ServerInfo = {
     'Definitions: revenue = net revenue (gross order total incl. shipping − refunds − tax). COGS includes supplier shipping. grossProfit = revenue − COGS − payment fees. netProfit = grossProfit − all ad spend − app fees − operating costs.',
     'MER = revenue ÷ all ad spend. breakEvenMer = the MER at which net profit is 0 (MER above it = profitable). cpa = all ad spend ÷ orders (blended). roasMeta = Facebook-reported purchase value ÷ Facebook spend (pixel attribution, usually differs from store orders).',
     '*Pct fields are percentages (12.5 = 12.5%). Ratios are computed from period sums, never averaged across days.',
+    'Days are calendar days in America/Los_Angeles (Pacific time, UTC−8 in winter / UTC−7 in summer), the timezone the whole system and the Facebook ad accounts use.',
     'Freshness: today is live (recomputed at most every 5 minutes); the last 3 days are recomputed on every call because Facebook keeps updating spend; older days are stored snapshots.',
     'When a user lacks the fees.view permission, payment fees are hidden and profit is reported before payment fees.'
   ].join('\n')
@@ -69,7 +70,7 @@ const listStores: McpTool<McpContext> = {
         canSeeFacebookCampaigns: r ? seesAds(r) : false
       };
     }));
-    return { stores: rows, defaultTimezone: ctx.defaultTz };
+    return { stores: rows, timezone: ctx.defaultTz };
   }
 };
 
@@ -125,9 +126,9 @@ function shiftMonths(d: Date, months: number): Date {
   return new Date(Date.UTC(y, m, Math.min(d.getUTCDate(), lastDay)));
 }
 
-export function comparisonRange(cur: DayRange, against: (typeof AGAINST)[number], custom?: { from?: string; to?: string }, defaultTz?: string, now?: Date): DayRange {
+export function comparisonRange(cur: DayRange, against: (typeof AGAINST)[number], custom?: { from?: string; to?: string }, now?: Date): DayRange {
   const today = new Date(`${cur.today}T00:00:00Z`);
-  const mk = (from: Date, to: Date) => buildRange(from, to, cur.tz, cur.tzOffsetMinutes, today);
+  const mk = (from: Date, to: Date) => buildRange(from, to, cur.tz, today);
   switch (against) {
     case 'previous_period': {
       const to = new Date(cur.fromCal.getTime() - DAY_MS);
@@ -141,7 +142,7 @@ export function comparisonRange(cur: DayRange, against: (typeof AGAINST)[number]
       return mk(shiftMonths(cur.fromCal, -12), shiftMonths(cur.toCal, -12));
     case 'custom':
       if (!custom?.from || !custom?.to) throw new ToolError('against="custom" needs againstFrom and againstTo (YYYY-MM-DD).');
-      return resolveRange({ from: custom.from, to: custom.to, tz: cur.tz }, defaultTz ?? cur.tz, now ?? new Date(), 120);
+      return resolveRange({ from: custom.from, to: custom.to }, cur.tz, now ?? new Date(), 120);
   }
 }
 
@@ -170,7 +171,7 @@ const comparePeriods: McpTool<McpContext> = {
   async run(args, ctx) {
     const store = await storeOf(ctx, args.store);
     const cur = resolveRange(args, ctx.defaultTz, ctx.now, 120);
-    const prev = comparisonRange(cur, args.against ?? 'previous_period', { from: args.againstFrom, to: args.againstTo }, ctx.defaultTz, ctx.now);
+    const prev = comparisonRange(cur, args.against ?? 'previous_period', { from: args.againstFrom, to: args.againstTo }, ctx.now);
     const [a, b] = await Promise.all([loadDays(store, cur), loadDays(store, prev)]);
     const showFees = seesFees(store);
     const ka = kpis(metricsOf(a.days));

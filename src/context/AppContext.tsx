@@ -7,7 +7,7 @@ import { Order, COGSConfig } from '@/types/order';
 import { CogsConfig } from '@/types/minimalCogs';
 import { FacebookAdAccount, FacebookCampaign, FacebookAdSet, FacebookAd } from '@/types/facebook';
 import { DatePreset } from "@/components/ui/date-range-picker";
-import { safeTimezone, isValidTimezone, DEFAULT_TZ, todayInTz, tzDayBoundsUtc } from '@/utils/dateUtils';
+import { DEFAULT_TZ, todayInTz, tzDayBoundsUtc } from '@/utils/dateUtils';
 import { quickRangeBounds, readRememberedQuickRange, rememberQuickRange, type QuickRange } from '@/lib/quick-ranges';
 import { useAuth } from '@/context/AuthContext';
 
@@ -108,18 +108,13 @@ export const AppContextProvider = ({ children }: { children: ReactNode }) => {
     const [mappingVersion, setMappingVersion] = useState(0);
     const bumpMappingVersion = () => setMappingVersion(v => v + 1);
 
-    const [timezone, setTimezone] = useState(() => {
-        // Default to the merchant's Shopify store timezone (LA). The app
-        // shipped earlier versions with a bad Etc/GMT+6 default and an
-        // older picker that stored display labels (e.g. "GMT+6:00") rather
-        // than IANA names — both fail Intl.DateTimeFormat. Validate and
-        // fall back to LA so the calendar helpers can never throw.
-        const stored = localStorage.getItem('preferred_timezone');
-        if (!stored || stored === 'Etc/GMT+6' || !isValidTimezone(stored)) {
-            return DEFAULT_TZ;
-        }
-        return stored;
-    });
+    // One timezone for the whole system: America/Los_Angeles (Pacific),
+    // the zone the backend counts every P&L day in (backend lib/store-tz) and
+    // the ad accounts report in. Not user-selectable any more: a day in
+    // another zone would not line up with the stored P&L days. setTimezone
+    // stays for older callers and always lands on DEFAULT_TZ.
+    const [timezone, setTimezoneState] = useState<string>(DEFAULT_TZ);
+    const setTimezone = (_tz: string) => setTimezoneState(DEFAULT_TZ);
 
     // Default to TODAY across the app — matches the dashboard "what's
     // happening right now" mental model. The "today" window is anchored to
@@ -135,10 +130,7 @@ export const AppContextProvider = ({ children }: { children: ReactNode }) => {
         rememberQuickRange(q);
     };
     const [selectedDatePreset, setSelectedDatePreset] = useState<DatePreset>(() => (quickRange === 'today' ? 'today' : 'custom'));
-    const [dateRange, setDateRange] = useState(() => {
-        const tz = safeTimezone(localStorage.getItem('preferred_timezone'));
-        return quickRangeBounds(quickRange ?? 'today', tz);
-    });
+    const [dateRange, setDateRange] = useState(() => quickRangeBounds(quickRange ?? 'today', DEFAULT_TZ));
 
     // When the user changes timezone, re-anchor a relative range (the quick
     // range, or "today" set from another page) so KPIs refetch in the new tz
@@ -332,12 +324,9 @@ export const AppContextProvider = ({ children }: { children: ReactNode }) => {
     // Save Timezone — coerce just in case some legacy code calls setTimezone
     // with an invalid value, so the persisted state stays self-healing.
     useEffect(() => {
-        const safe = safeTimezone(timezone);
-        localStorage.setItem('preferred_timezone', safe);
-        if (safe !== timezone) {
-            setTimezone(safe);
-        }
-    }, [timezone]);
+        // Clear a zone picked in an older version so nothing reads it back.
+        localStorage.setItem('preferred_timezone', DEFAULT_TZ);
+    }, []);
 
     // Load All Accounts Spend
     useEffect(() => {

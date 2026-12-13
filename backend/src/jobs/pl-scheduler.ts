@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
-import { recomputeRange, finalizeYesterday, parseTzOffsetMinutes, localCalendarDateUTC } from '../services/daily-pl.service';
+import { recomputeRange, finalizeYesterday, localCalendarDateUTC } from '../services/daily-pl.service';
+import { STORE_TZ, tzOffsetAt } from '../lib/store-tz';
 import { syncOrders, syncBalanceTransactions } from '../services/order-sync.service';
 
 const prisma = new PrismaClient();
@@ -26,8 +27,8 @@ let running = false;
  * The intent: cover the previous day after it ends, with a wide enough window
  * that the 30min cron always catches it once.
  */
-function isInEodWindow(now: Date, tzOffsetMinutes: number): boolean {
-  const local = new Date(now.getTime() - tzOffsetMinutes * 60_000);
+function isInEodWindow(now: Date, tz: string): boolean {
+  const local = new Date(now.getTime() - tzOffsetAt(tz, now) * 60_000);
   const minutesIntoDay = local.getUTCHours() * 60 + local.getUTCMinutes();
   return minutesIntoDay < EOD_FINALIZE_WINDOW_MIN;
 }
@@ -45,7 +46,7 @@ export async function runOnce(): Promise<void> {
       select: { id: true, userId: true, storeDomain: true }
     });
 
-    const tz = parseTzOffsetMinutes(process.env.PL_DEFAULT_TZ || 'Etc/GMT+6');
+    const tz = STORE_TZ;
     for (const s of stores) {
       const to = new Date();
       const from = new Date(to.getTime() - ROLLING_WINDOW_DAYS * DAY);

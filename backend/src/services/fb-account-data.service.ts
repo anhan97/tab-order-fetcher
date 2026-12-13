@@ -23,6 +23,7 @@ import { FACEBOOK_CONFIG } from '../config/facebook';
 import * as cache from './fb-cache.service';
 import * as rateLimit from './fb-rate-limit.service';
 import * as pool from './fb-system-token.service';
+import { storeToday } from '../lib/store-tz';
 
 const FB_BASE = `https://graph.facebook.com/${FACEBOOK_CONFIG.version}`;
 
@@ -227,12 +228,13 @@ async function fetchStructure(accountId: string, accessToken: string): Promise<F
  * tz (avoids the empty-result case when account.tz hasn't started the
  * UTC date yet).
  *
- * Strict check: since AND until both fall on TODAY (UTC calendar day).
- * Yesterday and other past days MUST go through `time_range` so FB
- * returns the historical day, not "today" again.
+ * Strict check: since AND until both fall on TODAY — the system day
+ * (Los Angeles, lib/store-tz), which is the ad accounts' day; callers pass
+ * day markers built from it. Yesterday and other past days MUST go through
+ * `time_range` so FB returns the historical day, not "today" again.
  */
 function isTodayQuery(since: Date, until: Date): boolean {
-  const todayUtc = new Date().toISOString().slice(0, 10);
+  const todayUtc = storeToday().toISOString().slice(0, 10);
   const sinceStr = since.toISOString().slice(0, 10);
   const untilStr = until.toISOString().slice(0, 10);
   return sinceStr === todayUtc && untilStr === todayUtc;
