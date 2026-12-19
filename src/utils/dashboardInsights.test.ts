@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computeDashboardInsights } from './dashboardInsights';
+import { computeDashboardInsights, feesForOrders } from './dashboardInsights';
 import type { Order } from '@/types/order';
 
 function makeOrder(overrides: Partial<Order> = {}): Order {
@@ -116,5 +116,23 @@ describe('computeDashboardInsights', () => {
   it('computes effective fee rate from totalFees over revenue', () => {
     const r = computeDashboardInsights({ orders: [makeOrder()], revenue: 1000, netProfit: 0, totalFees: 35 });
     expect(r.effectiveFeeRate).toBeCloseTo(3.5, 5);
+  });
+});
+
+describe('feesForOrders', () => {
+  it('sums the fees of the shown orders only', () => {
+    // 2 and 3 are orders the fee API returned from outside the shown range.
+    const fees = { '1': 1.5, '2': 40, '3': 7.25, '4': 0 };
+    expect(feesForOrders([{ id: '1' }, { id: '4' }] as any, fees)).toBe(1.5);
+    expect(feesForOrders([{ id: 1 }] as any, fees)).toBe(1.5); // numeric ids match string keys
+    expect(feesForOrders([{ id: '9' }] as any, fees)).toBe(0);
+    expect(feesForOrders([], fees)).toBe(0);
+  });
+
+  it('gives the effective rate of the same orders as the revenue', () => {
+    const fees = { a: 3.7, b: 100 };
+    const shown = [{ id: 'a' }] as any;
+    const r = computeDashboardInsights({ orders: shown, revenue: 100, netProfit: 0, totalFees: feesForOrders(shown, fees) });
+    expect(r.effectiveFeeRate).toBeCloseTo(3.7, 5);
   });
 });

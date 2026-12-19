@@ -19,6 +19,7 @@ import { calculateProductCogs as calculateProductCogsUtil } from '@/utils/minima
 import { calculateOrderCOGS, calculateBulkCOGS, getCountryCode } from '@/utils/cogsCalculator';
 import { detectShippingCompany } from '@/utils/trackingUtils';
 import { ShopifyApiClient, OrderFilters } from '@/utils/shopifyApi';
+import { feesForOrders } from '@/utils/dashboardInsights';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, Legend, ResponsiveContainer } from 'recharts';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { TimezoneSelect } from '@/components/ui/timezone-select';
@@ -179,9 +180,12 @@ export const OrdersTable = ({
     const ctrl = new AbortController();
     (async () => {
       try {
+        // The same instants the orders are fetched with (store-timezone day
+        // bounds). Rebuilding them from the browser's calendar day shifted the
+        // window to Vietnam days and, for "Today", spanned two days.
         const params = new URLSearchParams({
-          from: new Date(dateRange.from.getFullYear(), dateRange.from.getMonth(), dateRange.from.getDate()).toISOString(),
-          to: new Date(dateRange.to.getFullYear(), dateRange.to.getMonth(), dateRange.to.getDate() + 1).toISOString()
+          from: dateRange.from.toISOString(),
+          to: new Date(dateRange.to.getTime() + 1).toISOString()
         });
         const res = await fetch(`/api/pl/order-fees?${params}`, {
           headers: storeHeaders(shopifyConfig),
@@ -1391,7 +1395,7 @@ export const OrdersTable = ({
         orders={getFilteredOrders()}
         revenue={currentMetrics.revenue}
         netProfit={currentMetrics.netProfit}
-        totalFees={Object.values(orderFees).reduce((s, v) => s + (v || 0), 0)}
+        totalFees={feesForOrders(orders, orderFees)}
         showFees={canSeeFees}
       />
 
