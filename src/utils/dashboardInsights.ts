@@ -52,6 +52,18 @@ export interface InsightInput {
   totalFees?: number;
 }
 
+/**
+ * Payment fees of exactly these orders. The Effective Fee card divides this
+ * by the revenue of the same orders — summing every fee the API returned
+ * mixes in orders outside the shown range (the fee window used to be the
+ * browser's calendar days, two of them for "Today") and inflated the rate.
+ */
+export function feesForOrders(orders: readonly Pick<Order, 'id'>[], feeByOrderId: Record<string, number>): number {
+  let total = 0;
+  for (const o of orders) total += feeByOrderId[String(o.id)] || 0;
+  return total;
+}
+
 const REFUND_STATUSES = new Set(['refunded', 'partially_refunded']);
 const CANCEL_STATUSES = new Set(['voided', 'cancelled', 'canceled']);
 
